@@ -757,6 +757,18 @@ def _fallback_request_href(contact_email: str, plan_label: str, domain: str) -> 
     return f"mailto:{email}?subject={su}&body={body}"
 
 
+def _receipt_mailto_href(contact_email: str, domain: str) -> str:
+    import urllib.parse
+    email = (contact_email or "jmakhanuh@gmail.com").strip()
+    su = urllib.parse.quote(f"Star Intel PayPal Receipt — License Key ({domain or 'Battlecard'})")
+    body = urllib.parse.quote(
+        f"Hi,\n\nI just completed PayPal checkout for Star Intel ({domain or 'my startup'}). "
+        "Here is my PayPal receipt / transaction ID so you can send my license key:\n\n"
+        "Transaction ID / PayPal Email: \nPlan: \n\nThanks!"
+    )
+    return f"mailto:{email}?subject={su}&body={body}"
+
+
 def render_battlecard_locked_html(
     scan_summary: dict,
     scan_id: str,
@@ -767,15 +779,19 @@ def render_battlecard_locked_html(
     startup = _esc(scan_summary.get("startup_name") or scan_summary.get("domain") or "Your Startup")
     raw_domain = str(scan_summary.get("domain") or "")
     domain = _esc(raw_domain)
+    safe_contact = _esc((contact_email or "jmakhanuh@gmail.com").strip())
+    receipt_href = _esc(_receipt_mailto_href(contact_email, raw_domain))
 
     if _is_valid_http_url(onetime_url):
-        onetime_cta = f'<a class="plan-btn" href="{_esc(onetime_url)}" target="_blank" rel="noopener">Get Founder Pass ($19) →</a>'
+        lbl1 = "Checkout $19 (PayPal / Card) →" if "paypal.com" in onetime_url.lower() else "Get Founder Pass ($19) →"
+        onetime_cta = f'<a class="plan-btn" href="{_esc(onetime_url)}" target="_blank" rel="noopener">{lbl1}</a>'
     else:
         fb1 = _fallback_request_href(contact_email, "Founder Pass ($19 one-time)", raw_domain)
         onetime_cta = f'<a class="plan-btn" href="{_esc(fb1)}">✉️ Request Founder Pass ($19) →</a>'
 
     if _is_valid_http_url(monthly_url):
-        monthly_cta = f'<a class="plan-btn" href="{_esc(monthly_url)}" target="_blank" rel="noopener">Start Growth Radar ($29/mo) →</a>'
+        lbl2 = "Subscribe $29/mo (PayPal / Card) →" if "paypal.com" in monthly_url.lower() else "Start Growth Radar ($29/mo) →"
+        monthly_cta = f'<a class="plan-btn" href="{_esc(monthly_url)}" target="_blank" rel="noopener">{lbl2}</a>'
     else:
         fb2 = _fallback_request_href(contact_email, "Growth Radar ($29/mo)", raw_domain)
         monthly_cta = f'<a class="plan-btn" href="{_esc(fb2)}">✉️ Request Growth Radar ($29/mo) →</a>'
@@ -904,6 +920,10 @@ def render_battlecard_locked_html(
         </div>
         {monthly_cta}
       </div>
+    </div>
+
+    <div style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:10px;padding:11px 13px;font-size:12px;color:#374151;line-height:1.5;margin-bottom:16px;">
+      <strong>How PayPal license delivery works:</strong> After completing PayPal checkout, your license key is delivered to your email (or sent right away when you forward your PayPal receipt to <a href="{receipt_href}" style="color:#059669;font-weight:700;">{safe_contact}</a>). Paste your key below to unlock Competitors #2–#4, all 15 switch-intent leads, and the printable battlecard immediately.
     </div>
 
     <div style="border-top:1px solid #E5E7EB;padding-top:14px;">

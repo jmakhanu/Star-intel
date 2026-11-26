@@ -39,7 +39,7 @@ def _is_valid_http_url(url: str) -> bool:
 
 
 def get_checkout_onetime_url() -> str:
-    for env_name in ("CHECKOUT_ONETIME_URL", "LEMONSQUEEZY_ONETIME_URL"):
+    for env_name in ("PAYPAL_ONETIME_URL", "CHECKOUT_ONETIME_URL", "LEMONSQUEEZY_ONETIME_URL"):
         val = os.getenv(env_name, "").strip()
         if _is_valid_http_url(val):
             return val
@@ -47,11 +47,23 @@ def get_checkout_onetime_url() -> str:
 
 
 def get_checkout_monthly_url() -> str:
-    for env_name in ("CHECKOUT_MONTHLY_URL", "LEMONSQUEEZY_MONTHLY_URL"):
+    for env_name in ("PAYPAL_MONTHLY_URL", "CHECKOUT_MONTHLY_URL", "LEMONSQUEEZY_MONTHLY_URL"):
         val = os.getenv(env_name, "").strip()
         if _is_valid_http_url(val):
             return val
     return ""
+
+
+def _build_receipt_mailto() -> str:
+    email = get_contact_email()
+    su = urllib.parse.quote("Star Intel PayPal Receipt — License Key Delivery")
+    body = urllib.parse.quote(
+        "Hi,\n\nI just completed my Star Intel PayPal checkout. Here is my PayPal receipt / transaction ID and startup domain:\n\n"
+        "PayPal Transaction ID / Email: \n"
+        "Plan (Founder Pass $19 or Growth Radar $29/mo): \n"
+        "Startup Domain: \n\nThanks!"
+    )
+    return f"mailto:{email}?subject={su}&body={body}"
 
 
 def get_contact_email() -> str:
@@ -818,15 +830,34 @@ class StarIntelHandler(BaseHTTPRequestHandler):
         onetime_url = get_checkout_onetime_url()
         monthly_url = get_checkout_monthly_url()
         contact_email = get_contact_email()
+        receipt_href = _build_receipt_mailto()
+
+        onetime_is_paypal = "paypal.com" in onetime_url.lower()
+        monthly_is_paypal = "paypal.com" in monthly_url.lower()
 
         onetime_href = onetime_url or _build_fallback_mailto("Founder Pass ($19 one-time)")
         monthly_href = monthly_url or _build_fallback_mailto("Growth Radar ($29/mo)")
         onetime_target = ' target="_blank" rel="noopener"' if onetime_url else ""
         monthly_target = ' target="_blank" rel="noopener"' if monthly_url else ""
-        onetime_label = "Buy Founder Pass ($19) →" if onetime_url else "✉️ Request Founder Pass ($19) →"
-        monthly_label = "Start Growth Radar ($29/mo) →" if monthly_url else "✉️ Request Growth Radar ($29/mo) →"
-        onetime_footer_label = "Founder Pass ($19) →" if onetime_url else "✉️ Request Founder Pass ($19) →"
-        monthly_footer_label = "Growth Radar ($29/mo) →" if monthly_url else "✉️ Request Growth Radar ($29/mo) →"
+        if onetime_is_paypal:
+            onetime_label = "Checkout $19 (PayPal / Card) →"
+            onetime_footer_label = "Founder Pass $19 (PayPal) →"
+        elif onetime_url:
+            onetime_label = "Buy Founder Pass ($19) →"
+            onetime_footer_label = "Founder Pass ($19) →"
+        else:
+            onetime_label = "✉️ Request Founder Pass ($19) →"
+            onetime_footer_label = "✉️ Request Founder Pass ($19) →"
+
+        if monthly_is_paypal:
+            monthly_label = "Subscribe $29/mo (PayPal / Card) →"
+            monthly_footer_label = "Growth Radar $29/mo (PayPal) →"
+        elif monthly_url:
+            monthly_label = "Start Growth Radar ($29/mo) →"
+            monthly_footer_label = "Growth Radar ($29/mo) →"
+        else:
+            monthly_label = "✉️ Request Growth Radar ($29/mo) →"
+            monthly_footer_label = "✉️ Request Growth Radar ($29/mo) →"
 
         checkout_cfg = {
             "onetimeUrl": onetime_url,
@@ -845,6 +876,8 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             "{{CHECKOUT_MONTHLY_LABEL}}": html.escape(monthly_label),
             "{{CHECKOUT_ONETIME_FOOTER_LABEL}}": html.escape(onetime_footer_label),
             "{{CHECKOUT_MONTHLY_FOOTER_LABEL}}": html.escape(monthly_footer_label),
+            "{{CONTACT_EMAIL}}": html.escape(contact_email),
+            "{{RECEIPT_MAILTO_HREF}}": html.escape(receipt_href, quote=True),
             "__CHECKOUT_CONFIG_JSON__": json.dumps(checkout_cfg),
         }
         for k, v in replacements.items():
@@ -874,11 +907,14 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 self.send_response(303)
                 self.send_header(
                     "Location",
-                    f"/admin?token={urllib.parse.quote(auth_tok)}&created={urllib.parse.quote(new_key)}",
+                    f"/admin?token={urllib.parse.quote(auth_tok)}"
+                    f"&created={urllib.parse.quote(new_key)}"
+                    f"&plan={urllib.parse.quote(plan)}"
+                    f"&buyer={urllib.parse.quote(owner_email)}",
                 )
                 self.end_headers()
                 return
-            self.send_json({"ok": True, "license_key": new_key, "plan": plan}, 200)
+            self.send_json({"ok": True, "license_key": new_key, "plan": plan, "owner_email": owner_email}, 200)
             return
 
         self.send_json({"error": "Not Found"}, 404)
@@ -1105,12 +1141,55 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             conn.close()
 
             created_banner = ""
-            if qs.get("created", [""])[0]:
+            created_key = qs.get("created", [""])[0].strip()
+            if created_key:
+                created_plan = qs.get("plan", ["Founder Pass"])[0].strip() or "Founder Pass"
+                created_buyer = qs.get("buyer", [""])[0].strip()
+                env_entry = (
+                    f"{created_key}:{created_plan}:{created_buyer}"
+                    if created_buyer
+                    else f"{created_key}:{created_plan}"
+                )
+                delivery_subject = f"Your Star Intel {created_plan} License Key"
+                delivery_msg = (
+                    f"Hi,\n\n"
+                    f"Thank you for purchasing Star Intel ({created_plan})!\n\n"
+                    f"Your license key: {created_key}\n\n"
+                    f"How to unlock immediately:\n"
+                    f"1. Open Star Intel Studio (or your scan's /battlecard link).\n"
+                    f"2. Click 'Unlock Full Access' and paste your license key above.\n"
+                    f"3. Competitors #2-#4, all 15 live Switch-Intent Buyer Leads, CSV exports, and your printable 1-page PDF Battlecard unlock right away.\n\n"
+                    f"Reply anytime if you need help!"
+                )
+                gmail_href = (
+                    "https://mail.google.com/mail/?view=cm&fs=1"
+                    + (f"&to={urllib.parse.quote(created_buyer)}" if created_buyer else "")
+                    + f"&su={urllib.parse.quote(delivery_subject)}"
+                    + f"&body={urllib.parse.quote(delivery_msg)}"
+                )
+                mailto_href = (
+                    f"mailto:{urllib.parse.quote(created_buyer)}"
+                    f"?subject={urllib.parse.quote(delivery_subject)}"
+                    f"&body={urllib.parse.quote(delivery_msg)}"
+                )
                 created_banner = (
-                    f"<div style='background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;padding:12px 16px;"
-                    f"border-radius:10px;margin-bottom:20px;font-family:monospace;'>"
-                    f"✓ Created License Key: <strong>{html.escape(qs['created'][0])}</strong>"
-                    f"<br><small>Tip: Also add this key to Render's STAR_INTEL_LICENSE_KEYS env var so it persists across redeploys.</small></div>"
+                    "<div class='delivery-card'>"
+                    "<div style='display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;'>"
+                    f"<div><span style='font-size:11px;font-weight:800;letter-spacing:0.6px;color:#059669;text-transform:uppercase;'>✓ NEW LICENSE KEY MINTED ({html.escape(created_plan)})</span>"
+                    f"<div style='font-size:20px;font-weight:800;font-family:monospace;margin-top:4px;color:#111827;' id='mintedKeyVal'>{html.escape(created_key)}</div></div>"
+                    "<div style='display:flex;gap:8px;flex-wrap:wrap;'>"
+                    "<button type='button' class='copy-btn' onclick=\"copyAdminText('mintedKeyVal', this)\">📋 Copy Key</button>"
+                    "<button type='button' class='copy-btn' onclick=\"copyAdminText('mintedDeliveryMsg', this)\">📋 Copy Customer Email</button>"
+                    "<button type='button' class='copy-btn' onclick=\"copyAdminText('mintedEnvEntry', this)\">📋 Copy Render Env Entry</button>"
+                    f"<a class='send-btn' target='_blank' rel='noopener' href='{html.escape(gmail_href, quote=True)}'>✉️ Send via Gmail ↗</a>"
+                    f"<a class='copy-btn' style='text-decoration:none;' href='{html.escape(mailto_href, quote=True)}'>↗ Mail App</a>"
+                    "</div></div>"
+                    "<div style='font-size:11.5px;font-weight:700;color:#374151;margin-bottom:4px;'>Ready-to-Send Customer Delivery Message:</div>"
+                    f"<textarea id='mintedDeliveryMsg' readonly rows='7' style='width:100%;font-family:monospace;font-size:12px;padding:10px;border:1px solid #A7F3D0;border-radius:8px;background:#FFFFFF;color:#111827;'>{html.escape(delivery_msg)}</textarea>"
+                    "<div style='font-size:11.5px;color:#065F46;margin-top:8px;'>"
+                    "<strong>Render Persistence Entry</strong> (append to <code>STAR_INTEL_LICENSE_KEYS</code>): "
+                    f"<code id='mintedEnvEntry' style='background:#FFFFFF;padding:2px 6px;border-radius:4px;border:1px solid #A7F3D0;'>{html.escape(env_entry)}</code>"
+                    "</div></div>"
                 )
 
             u_rows = (
@@ -1124,15 +1203,28 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 or "<tr><td colspan='6'>No registered emails yet — share your link on X!</td></tr>"
             )
 
-            k_rows = (
-                "".join(
-                    [
-                        f"<tr><td><code><strong>{html.escape(str(k[0]))}</strong></code></td><td>{html.escape(str(k[1]))}</td><td>{html.escape(str(k[2]))}</td><td>{html.escape(str(k[3] or '-'))}</td><td>{k[4]}/{k[5]}</td><td>{html.escape(str(k[6]))}</td><td>{html.escape(str(k[7]))}</td></tr>"
-                        for k in keys
-                    ]
+            k_rows_list = []
+            for k in keys:
+                k_code = str(k[0])
+                k_plan = str(k[1])
+                k_owner = str(k[3] or "")
+                k_su = urllib.parse.quote(f"Your Star Intel {k_plan} License Key")
+                k_body = urllib.parse.quote(
+                    f"Hi,\n\nHere is your Star Intel ({k_plan}) license key:\n\n{k_code}\n\n"
+                    "Click 'Unlock Full Access' in Star Intel Studio and paste this key to unlock Competitors #2-#4, all 15 Switch-Intent Leads, and the printable 1-page PDF Battlecard immediately.\n\nThanks!"
                 )
-                or "<tr><td colspan='7'>No license keys minted yet.</td></tr>"
-            )
+                k_gmail = f"https://mail.google.com/mail/?view=cm&fs=1" + (f"&to={urllib.parse.quote(k_owner)}" if k_owner else "") + f"&su={k_su}&body={k_body}"
+                k_rows_list.append(
+                    f"<tr><td><code><strong>{html.escape(k_code)}</strong></code></td>"
+                    f"<td>{html.escape(k_plan)}</td><td>{html.escape(str(k[2]))}</td>"
+                    f"<td>{html.escape(k_owner or '-')}</td><td>{k[4]}/{k[5]}</td>"
+                    f"<td>{html.escape(str(k[6]))}</td><td>{html.escape(str(k[7]))}</td>"
+                    f"<td style='white-space:nowrap;'>"
+                    f"<button type='button' class='copy-btn-sm' data-copy='{html.escape(k_code, quote=True)}' onclick='copyDirectAttr(this)'>📋 Copy</button> "
+                    f"<a target='_blank' rel='noopener' href='{html.escape(k_gmail, quote=True)}' style='color:#059669;font-weight:700;font-size:12px;'>✉️ Send ↗</a>"
+                    f"</td></tr>"
+                )
+            k_rows = "".join(k_rows_list) or "<tr><td colspan='8'>No license keys minted yet.</td></tr>"
 
             s_rows = (
                 "".join(
@@ -1145,13 +1237,16 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             )
 
             admin_html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Star Intel Founder CRM &amp; Telemetry</title>
-            <style>body{{font-family:system-ui,sans-serif;background:#F8F9FA;color:#111827;padding:30px;max-width:1150px;margin:0 auto;}}
+            <style>body{{font-family:system-ui,sans-serif;background:#F8F9FA;color:#111827;padding:30px;max-width:1180px;margin:0 auto;}}
             table{{width:100%;border-collapse:collapse;background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:30px;}}
             th{{background:#F3F4F6;text-align:left;padding:12px;font-size:12px;text-transform:uppercase;color:#4B5563;}}
             td{{padding:12px;border-bottom:1px solid #E5E7EB;font-size:13.5px;}}
             .mint-form{{display:flex;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid #E5E7EB;padding:16px;border-radius:10px;margin-bottom:24px;}}
             .mint-form input,.mint-form select{{padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px;}}
-            .mint-form button{{background:#059669;color:#fff;border:none;padding:9px 16px;border-radius:6px;font-weight:700;cursor:pointer;}}</style></head><body>
+            .mint-form button,.send-btn{{background:#059669;color:#fff;border:none;padding:9px 14px;border-radius:6px;font-weight:700;cursor:pointer;text-decoration:none;font-size:12.5px;display:inline-flex;align-items:center;}}
+            .copy-btn{{background:#fff;color:#111827;border:1px solid #D1D5DB;padding:8px 12px;border-radius:6px;font-weight:700;cursor:pointer;font-size:12.5px;display:inline-flex;align-items:center;}}
+            .copy-btn-sm{{background:#F3F4F6;color:#111827;border:1px solid #D1D5DB;padding:4px 8px;border-radius:5px;font-weight:600;cursor:pointer;font-size:11.5px;}}
+            .delivery-card{{background:#ECFDF5;border:1.5px solid #059669;border-radius:12px;padding:18px;margin-bottom:24px;}}</style></head><body>
             <h1>🛰️ Star Intel — Founder Signups, License Keys &amp; Telemetry</h1>
             {created_banner}
             <h3>0. Mint New License Key</h3>
@@ -1166,11 +1261,38 @@ class StarIntelHandler(BaseHTTPRequestHandler):
               <button type="submit">+ Generate License Key</button>
             </form>
             <h3>1. License Keys ({len(keys)})</h3>
-            <table><thead><tr><th>License Key</th><th>Plan</th><th>Status</th><th>Owner Email</th><th>Activations</th><th>Source</th><th>Created</th></tr></thead><tbody>{k_rows}</tbody></table>
+            <table><thead><tr><th>License Key</th><th>Plan</th><th>Status</th><th>Owner Email</th><th>Activations</th><th>Source</th><th>Created</th><th>Quick Deliver</th></tr></thead><tbody>{k_rows}</tbody></table>
             <h3>2. Registered Founder Leads ({len(users)})</h3>
             <table><thead><tr><th>Founder Email</th><th>Startup Domain</th><th>Tier</th><th>First Seen</th><th>Last Active</th><th>1-Click Follow-Up</th></tr></thead><tbody>{u_rows}</tbody></table>
             <h3>3. Live Domain Scans ({len(scans)})</h3>
             <table><thead><tr><th>Scanned Domain</th><th>User Email</th><th>Mode</th><th>Visitor IP</th><th>Timestamp</th></tr></thead><tbody>{s_rows}</tbody></table>
+            <script>
+            function flashLabel(btn, msg) {{
+              var orig = btn.textContent;
+              btn.textContent = msg;
+              setTimeout(function() {{ btn.textContent = orig; }}, 1800);
+            }}
+            function writeText(txt, btn) {{
+              if (navigator.clipboard && navigator.clipboard.writeText) {{
+                navigator.clipboard.writeText(txt).then(function() {{ flashLabel(btn, '✓ Copied!'); }}).catch(function() {{ fallbackCopy(txt, btn); }});
+              }} else {{ fallbackCopy(txt, btn); }}
+            }}
+            function fallbackCopy(txt, btn) {{
+              var ta = document.createElement('textarea');
+              ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+              document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+              flashLabel(btn, '✓ Copied!');
+            }}
+            function copyAdminText(elId, btn) {{
+              var el = document.getElementById(elId);
+              if (!el) return;
+              var txt = (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') ? el.value : el.textContent.trim();
+              writeText(txt, btn);
+            }}
+            function copyDirectAttr(btn) {{
+              writeText(btn.getAttribute('data-copy') || '', btn);
+            }}
+            </script>
             </body></html>"""
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
