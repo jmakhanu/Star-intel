@@ -5,3 +5,5 @@ logs/
 __pycache__/
 *.db
 reports/*.pdf
+.env_outbound
+contacted_founders.db

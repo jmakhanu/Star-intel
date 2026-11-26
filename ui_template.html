@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Star Intel — Autonomous Competitive Radar & AutoGTM Engine</title>
+<title>Star Intel — Autonomous Competitive Radar &amp; Switch-Intent Lead Finder</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -48,15 +48,20 @@
     display: none;
     background: var(--obsidian);
     color: #FFFFFF;
-    padding: 16px 24px;
+    padding: 14px 24px;
     text-align: center;
     border-bottom: 2px solid var(--emerald);
+    font-size: 13.5px;
   }
-  #checkoutBanner a {
-    color: #34D399;
+  #checkoutBanner button {
+    background: var(--emerald);
+    color: #FFFFFF;
+    border: none;
+    padding: 6px 14px;
+    border-radius: 7px;
     font-weight: 700;
-    text-decoration: underline;
-    margin-left: 8px;
+    margin-left: 10px;
+    cursor: pointer;
   }
 
   .nav-wrap {
@@ -132,6 +137,18 @@
     cursor: pointer;
   }
   .user-pill:hover { border-color: var(--obsidian); }
+  .license-pill {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    background: var(--emerald-bg);
+    border: 1px solid var(--emerald-border);
+    color: var(--emerald);
+    padding: 6px 12px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 700;
+  }
 
   .hero-split {
     max-width: 1220px;
@@ -441,6 +458,21 @@
     margin-bottom: 20px;
     box-shadow: var(--shadow-md);
   }
+  .teaser-notice {
+    background: var(--amber-bg);
+    border: 1px solid var(--amber-border);
+    border-radius: 12px;
+    padding: 12px 16px;
+    margin-bottom: 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 13px;
+    color: #92400E;
+  }
+
   .ws-tabs {
     display: inline-flex;
     background: var(--surface-subtle);
@@ -478,7 +510,7 @@
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 14px;
-    padding: 22px;
+    padding: 20px;
     position: relative;
     box-shadow: var(--shadow-sm);
     transition: border-color 0.15s, box-shadow 0.15s;
@@ -523,17 +555,28 @@
     margin: 12px 0 14px;
     border-radius: 6px;
   }
+  .pain-quote-box {
+    background: #FFF7ED;
+    border: 1px solid #FED7AA;
+    border-left: 3px solid #EA580C;
+    padding: 10px 13px;
+    border-radius: 8px;
+    font-size: 13px;
+    color: #7C2D12;
+    margin: 10px 0 12px;
+    line-height: 1.5;
+  }
   .email-draft {
     background: var(--bg);
     border: 1px solid var(--border);
-    padding: 15px;
+    padding: 14px;
     border-radius: 10px;
     font-family: 'Plus Jakarta Sans', sans-serif;
-    font-size: 13.5px;
+    font-size: 13px;
     color: var(--obsidian);
     white-space: pre-wrap;
-    margin-bottom: 14px;
-    line-height: 1.6;
+    margin-bottom: 12px;
+    line-height: 1.58;
     outline: none;
     transition: border-color 0.15s, background 0.15s;
   }
@@ -547,15 +590,16 @@
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 14px;
-    overflow: hidden;
+    overflow-x: auto;
     box-shadow: var(--shadow-sm);
+    margin-bottom: 16px;
   }
   table { width: 100%; border-collapse: collapse; }
   th {
     background: var(--surface-subtle);
     color: var(--text-secondary);
     text-align: left;
-    padding: 14px 16px;
+    padding: 13px 16px;
     font-size: 11.5px;
     font-weight: 700;
     text-transform: uppercase;
@@ -563,7 +607,7 @@
     border-bottom: 1px solid var(--border);
   }
   td {
-    padding: 16px;
+    padding: 15px 16px;
     border-bottom: 1px solid var(--border);
     font-size: 13.5px;
     vertical-align: top;
@@ -582,7 +626,7 @@
     border: 1px solid var(--emerald-border);
     padding: 2px 8px;
     border-radius: 6px;
-    margin-top: 6px;
+    margin-top: 4px;
   }
   .badge-unverified {
     display: inline-block;
@@ -593,13 +637,72 @@
     border: 1px solid var(--amber-border);
     padding: 2px 8px;
     border-radius: 6px;
-    margin-top: 6px;
+    margin-top: 4px;
+  }
+  .badge-intent {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #1D4ED8;
+    background: #EFF6FF;
+    border: 1px solid #BFDBFE;
+    padding: 2px 8px;
+    border-radius: 6px;
+  }
+  .badge-draft {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    color: #4B5563;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-strong);
+    padding: 1px 7px;
+    border-radius: 5px;
   }
   .prov-meta {
     font-size: 11px;
     color: var(--muted);
     margin-top: 5px;
     line-height: 1.35;
+  }
+
+  /* Modern CSS Teaser Fade + Backdrop Blur Gate (NO focusable controls inside) */
+  .teaser-blur {
+    position: relative;
+    overflow: clip;
+    user-select: none;
+    pointer-events: none;
+    border-radius: 14px;
+  }
+  .teaser-blur .teaser {
+    mask-image: linear-gradient(to top, transparent, black 9lh);
+    opacity: 0.72;
+  }
+  .teaser-blur::after {
+    --blur: 0.28em;
+    --bleed: calc(2 * var(--blur));
+    content: "";
+    position: absolute;
+    inset-inline: calc(-1 * var(--bleed));
+    inset-block-start: 0;
+    inset-block-end: calc(-1 * var(--bleed));
+    backdrop-filter: blur(var(--blur));
+    mask-image: linear-gradient(to top, black 75%, transparent);
+    pointer-events: none;
+  }
+  .unlock-cta-bar {
+    background: var(--surface);
+    border: 1.5px solid var(--obsidian);
+    border-radius: 14px;
+    padding: 18px 22px;
+    margin-top: 12px;
+    margin-bottom: 24px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    box-shadow: var(--shadow-md);
   }
 
   .action-row {
@@ -630,6 +733,8 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    min-inline-size: 32px;
+    min-block-size: 32px;
     background: var(--surface);
     color: var(--text-secondary);
     border: 1px solid var(--border-strong);
@@ -650,6 +755,10 @@
     font-weight: 600;
     font-size: 13px;
     cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     transition: all 0.15s;
   }
   .btn-dl:hover { border-color: var(--obsidian); background: var(--surface-subtle); }
@@ -701,33 +810,96 @@
     gap: 20px;
     box-shadow: var(--shadow-md);
   }
-  .price-strike {
-    text-decoration: line-through;
-    color: var(--muted);
-    font-weight: 500;
-    margin-right: 4px;
-  }
-  .auth-modal-backdrop {
-    display: none;
-    position: fixed;
-    inset: 0;
-    background: rgba(17, 24, 39, 0.55);
-    backdrop-filter: blur(4px);
-    z-index: 100;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-  }
-  .auth-modal {
-    background: var(--surface);
+
+  /* Native <dialog> Modal Styles (Modern Web Guidance compliant) */
+  dialog.si-dialog {
     border: 1px solid var(--border);
-    border-radius: 16px;
-    max-width: 440px;
-    width: 100%;
+    border-radius: 18px;
+    padding: 0;
+    max-width: 580px;
+    width: calc(100% - 32px);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 25px 60px -12px rgba(17, 24, 39, 0.28);
+  }
+  dialog.si-dialog:modal {
+    overscroll-behavior: contain;
+  }
+  dialog.si-dialog::backdrop {
+    background: rgba(17, 24, 39, 0.6);
+    backdrop-filter: blur(5px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+  .dialog-inner {
     padding: 26px;
-    box-shadow: var(--shadow-lg);
     text-align: left;
   }
+  .dialog-title {
+    margin: 0 0 6px;
+    font-size: 21px;
+    font-weight: 800;
+    line-height: 1.2;
+    color: var(--obsidian);
+  }
+  .plan-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin: 16px 0 18px;
+  }
+  @media (max-width: 560px) { .plan-grid { grid-template-columns: 1fr; } }
+  .plan-card {
+    border: 1.5px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--bg);
+  }
+  .plan-card.recommended {
+    border-color: var(--emerald);
+    background: #F0FDF4;
+  }
+  .plan-price {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--obsidian);
+    margin: 4px 0;
+  }
+  .plan-list {
+    margin: 6px 0 0;
+    padding-left: 16px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+  .plan-cta {
+    display: block;
+    text-align: center;
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-weight: 700;
+    font-size: 12.5px;
+    text-decoration: none;
+    background: var(--obsidian);
+    color: #FFFFFF;
+  }
+  .plan-card.recommended .plan-cta { background: var(--emerald); }
+  .plan-cta:hover { opacity: 0.92; }
+
+  .key-verify-box {
+    border-top: 1px solid var(--border);
+    padding-top: 16px;
+  }
+  .key-input-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  @media (max-width: 500px) { .key-input-row { flex-direction: column; } }
   .auth-input {
     width: 100%;
     padding: 11px 14px;
@@ -739,6 +911,33 @@
     outline: none;
   }
   .auth-input:focus { border-color: var(--obsidian); }
+
+  .copy-inline-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .copy-status-tip {
+    position: absolute;
+    inset-block-end: calc(100% + 6px);
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    background: var(--obsidian);
+    color: #FFFFFF;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 6px;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s;
+  }
+  .copy-inline-wrap button[data-copied] + .copy-status-tip,
+  .copy-inline-wrap button[data-failed] + .copy-status-tip {
+    opacity: 1;
+  }
+
   .footer {
     border-top: 1px solid var(--border);
     background: var(--surface);
@@ -754,8 +953,8 @@
 <body>
 
   <div id="checkoutBanner">
-    🎉 <strong>Welcome to Star Intel AutoGTM Pro (Founding Member)!</strong> Your payment is confirmed.
-    <a href="https://mail.google.com/mail/?view=cm&fs=1&to=jmakhanuh@gmail.com&su=AutoGTM%20Pro%2050-Lead%20Onboarding&body=Hi%20Idriss%2C%20I%20just%20completed%20my%20Founding%20Member%20checkout.%20Here%20is%20my%20domain%20and%20target%20buyer%20role%3A%20" target="_blank" rel="noopener">Click here to confirm your domain for your first 50-lead CSV →</a>
+    🎉 <strong>Thank you for upgrading Star Intel!</strong> Paste your license key from your checkout receipt to unlock instantly.
+    <button type="button" onclick="openUnlockModal('checkout')">Activate License Key →</button>
   </div>
 
   <div class="nav-wrap">
@@ -763,14 +962,15 @@
       <div class="brand">
         <span class="brand-mark">SI</span>
         Star Intel
-        <span class="mono" style="font-size:11px;color:var(--muted);font-weight:500;">// AutoGTM Studio</span>
+        <span class="mono" style="font-size:11px;color:var(--muted);font-weight:500;">// AutoGTM &amp; Switch Radar</span>
       </div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
         <div class="status-pill"><span class="pulse-dot"></span> Provenance-Verified Recon Online</div>
-        <button type="button" id="navUserBtn" class="user-pill" onclick="openAuthModal('login')">🔐 Sign In / Sign Up</button>
+        <span id="navLicenseBadge" class="license-pill mono">✓ UNLOCKED</span>
+        <button type="button" id="navUserBtn" class="user-pill" onclick="openAuthModal('login')">🔐 Sign In</button>
         <button type="button" id="navLogoutBtn" class="user-pill" style="display:none;color:var(--rose);" onclick="logoutUser()">Log Out</button>
-        <button type="button" class="btn-pilot-primary" onclick="startCheckout()">
-          💳 Unlock AutoGTM Pro (<span class="price-strike" style="color:#9CA3AF;">$49</span> $29/mo) →
+        <button type="button" id="navUnlockBtn" class="btn-pilot-primary" onclick="openUnlockModal('nav')">
+          🔓 Unlock Full Access ($19 / $29mo) →
         </button>
       </div>
     </nav>
@@ -779,13 +979,13 @@
   <section class="hero-split">
     <div class="hero-left">
       <div class="eyebrow-badge">
-        <span class="tag mono">AUTOGTM STUDIO</span>
-        <span>Map Market Pricing • Expose Rival Gaps • Draft Buyer Emails</span>
+        <span class="tag mono">ZERO-LOGIN FREE SCAN</span>
+        <span>Verified Competitor Gaps • Live Switch-Intent Leads • 1-Page Battlecard</span>
       </div>
 
-      <h1>Autonomous GTM &amp;<br><span class="grad-accent">Competitive Teardown</span> Studio.</h1>
+      <h1>Expose Rival Gaps &amp;<br><span class="grad-accent">Catch Switching Buyers</span> Live.</h1>
       <p class="hero-sub">
-        Enter any startup domain — or switch to <strong>Stealth Mode</strong>. Star Intel probes live <code>/pricing</code> endpoints in parallel, separates <strong>observed prices</strong> from <strong>inferred positioning</strong>, and drafts ready-to-send B2B buyer emails.
+        Run <strong>1 free scan with zero login</strong> on any startup domain. Star Intel probes live <code>/pricing</code> pages, enforces strict <strong>Observed vs. [Unverified / Inferred]</strong> provenance, and finds live public threads where buyers want alternatives to your rivals.
       </p>
 
       <div class="console-shell">
@@ -794,40 +994,39 @@
             <button type="button" class="mode-btn active" id="tabUrlBtn" onclick="setMode('url')">🌐 Company Domain</button>
             <button type="button" class="mode-btn" id="tabIdeaBtn" onclick="setMode('idea')">🧠 Stealth Startup Brief</button>
           </div>
-          <span class="mono" style="font-size:11px;color:var(--emerald);font-weight:700;">● Parallel DNS + Pricing Recon</span>
+          <span class="mono" style="font-size:11px;color:var(--emerald);font-weight:700;">● No Login Needed • Live Switch Radar</span>
         </div>
 
-        <!-- NO <form> TAG HERE: Prevents native browser reload from ever wiping input -->
         <div id="scanBox">
           <div id="stealthInputs" class="stealth-grid">
             <div class="stealth-field">
-              <label>What do you build or sell?</label>
-              <input type="text" id="descInput" placeholder="e.g., AI stroke diagnostic helmet for ambulances" />
+              <label for="descInput">What do you build or sell?</label>
+              <input type="text" id="descInput" placeholder="e.g., Fast issue tracker for AI engineering teams" />
             </div>
             <div class="stealth-field">
-              <label>Who is your ideal B2B customer?</label>
-              <input type="text" id="icpInput" placeholder="e.g., Hospital Directors & Emergency Care Networks" />
+              <label for="icpInput">Who is your ideal B2B customer?</label>
+              <input type="text" id="icpInput" placeholder="e.g., Seed-Series B CTOs &amp; Engineering Leads" />
             </div>
           </div>
 
           <div class="cmd-row">
             <div class="cmd-input-wrap">
-              <svg width="17" height="17" fill="none" stroke="#111827" stroke-width="2" viewBox="0 0 24 24">
+              <svg width="17" height="17" fill="none" stroke="#111827" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
               </svg>
-              <input type="text" id="urlInput" placeholder="Enter startup domain (e.g., easi.run, signedreviews.com, linear.app)" onkeydown="if(event.key==='Enter'){event.preventDefault();runAnalysis();}" />
+              <input type="text" id="urlInput" aria-label="Startup domain" placeholder="Enter startup domain (e.g., easi.run, linear.app, mintlify.com)" onkeydown="if(event.key==='Enter'){event.preventDefault();runAnalysis();}" />
             </div>
-            <button type="button" class="cmd-btn" id="runBtn" onclick="runAnalysis()">Launch Teardown →</button>
+            <button type="button" class="cmd-btn" id="runBtn" onclick="runAnalysis()">Run Free Scan →</button>
           </div>
         </div>
 
         <div class="quick-bar">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span style="font-weight:700;color:var(--obsidian);">Click a live preset to test:</span>
+            <span style="font-weight:700;color:var(--obsidian);">Try a live scan:</span>
+            <button type="button" class="pill-btn" onclick="fillAndRun('linear.app')">linear.app ↗</button>
             <button type="button" class="pill-btn" onclick="fillAndRun('easi.run')">easi.run ↗</button>
             <button type="button" class="pill-btn" onclick="fillAndRun('signedreviews.com')">signedreviews.com ↗</button>
             <button type="button" class="pill-btn" onclick="fillAndRun('mintlify.com')">mintlify.com ↗</button>
-            <button type="button" class="pill-btn" onclick="fillAndRun('linear.app')">linear.app ↗</button>
           </div>
         </div>
       </div>
@@ -836,45 +1035,35 @@
     <div class="studio-preview-window">
       <div class="window-bar">
         <div class="win-dots"><span></span><span></span><span></span></div>
-        <span class="mono" style="font-size:11px;color:var(--text-secondary);font-weight:600;">studio://interactive-preview (click any row to run)</span>
+        <span class="mono" style="font-size:11px;color:var(--text-secondary);font-weight:600;">radar://free-teaser + pro-unlock</span>
         <span class="benefit-tag mono" style="font-size:10px;padding:2px 8px;">✓ LIVE</span>
       </div>
       <div class="window-body">
-        <div class="section-title mono" style="margin-bottom:8px;">CLICK ANY SAMPLE BELOW TO LAUNCH LIVE SCAN</div>
+        <div class="section-title mono" style="margin-bottom:8px;">WHAT EVERY FREE ZERO-LOGIN SCAN SHOWS IMMEDIATELY</div>
 
-        <div class="preview-row" onclick="fillAndRun('easi.run')" title="Click to run easi.run live">
+        <div class="preview-row" onclick="fillAndRun('linear.app')" title="Run live scan for linear.app">
           <div>
-            <strong style="font-size:13px;color:var(--obsidian);">easi.run — Live Linux Chrome Agent Takeover</strong>
-            <span class="mono" style="font-size:11px;color:var(--emerald);display:block;">Click to run live teardown → https://easi.run/pricing</span>
+            <strong style="font-size:13px;color:var(--obsidian);">1. Competitor #1 + Verified Pricing Gap</strong>
+            <span class="mono" style="font-size:11px;color:var(--emerald);display:block;">Observed URL + UTC check date • Click to test linear.app</span>
           </div>
-          <div style="text-align:right;">
-            <span class="badge-observed mono">✓ RUN LIVE ↗</span>
-          </div>
+          <span class="badge-observed mono">FREE FULL</span>
         </div>
 
-        <div class="preview-row" onclick="fillAndRun('signedreviews.com')" title="Click to run signedreviews.com live">
+        <div class="preview-row" onclick="fillAndRun('mintlify.com')" title="Run live scan for mintlify.com">
           <div>
-            <strong style="font-size:13px;color:var(--obsidian);">signedreviews.com — Stripe-Verified Reviews</strong>
-            <span class="mono" style="font-size:11px;color:var(--emerald);display:block;">Click to run live teardown → https://signedreviews.com/pricing</span>
+            <strong style="font-size:13px;color:var(--obsidian);">2. Live Switch-Intent Buyer Leads (2 Preview)</strong>
+            <span class="mono" style="font-size:11px;color:var(--emerald);display:block;">Real HN / Reddit pain quotes + tailored non-spammy replies</span>
           </div>
-          <div style="text-align:right;">
-            <span class="badge-observed mono">✓ RUN LIVE ↗</span>
-          </div>
+          <span class="badge-observed mono">2/15 FREE</span>
         </div>
 
         <div class="preview-lead-box">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span class="avatar-circle" style="width:28px;height:28px;font-size:11px;">VP</span>
-              <div>
-                <strong style="font-size:12.5px;color:var(--obsidian);">Verified B2B Buyer + Cold Email</strong>
-                <div class="mono" style="font-size:10.5px;color:var(--emerald);">● VALID MX/DNS • 1-Click Gmail Draft</div>
-              </div>
-            </div>
-            <span class="mono" style="font-size:10.5px;background:var(--emerald-bg);color:var(--emerald);padding:3px 8px;border-radius:6px;font-weight:700;">✉️ Gmail Ready</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:12.5px;color:var(--obsidian);">🔓 Founder Pass ($19) or Growth Radar ($29/mo)</strong>
+            <button type="button" class="pill-btn" onclick="openUnlockModal('hero')">Enter License Key</button>
           </div>
           <div class="mono" style="font-size:11px;color:var(--text-secondary);background:var(--bg);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
-            Every scan generates 4 real competitor battlecards + 4 editable buyer emails that open directly in Gmail.
+            Unlocks Competitors #2–#4, all 15 Switch-Intent Buyer Leads, and the 1-Page Printable PDF Battlecard + copyable HTML "Us vs. Them" table.
           </div>
         </div>
       </div>
@@ -886,59 +1075,118 @@
       <span class="pipe-icon">01</span>
       <div>
         <h3>Observed vs. Inferred Pricing</h3>
-        <p>Directly probes <code>/pricing</code> URLs and stamps every row with verification status, source link &amp; UTC check date.</p>
+        <p>Probes live <code>/pricing</code> endpoints and tags every row with <code>OBSERVED</code> or <code>[Unverified / Inferred]</code>, source URL &amp; check date.</p>
       </div>
     </div>
     <div class="pipe-card" id="stepCard2">
       <span class="pipe-icon">02</span>
       <div>
-        <h3>4-Rival Displacement Matrix</h3>
-        <p>Exposes technical gaps and exact sales wedges so your outbound pitches land against incumbent tools.</p>
+        <h3>Live Switch-Intent Lead Finder</h3>
+        <p>Searches public buyer threads for rival complaints, pricing friction, and migrations in parallel—cached by domain + date.</p>
       </div>
     </div>
     <div class="pipe-card" id="stepCard3">
       <span class="pipe-icon">03</span>
       <div>
-        <h3>1-Click Gmail Buyer Outreach</h3>
-        <p>Verifies target buyer DNS/MX records and opens live-editable founder emails straight in Gmail Web.</p>
+        <h3>1-Page Printable Sales Battlecard</h3>
+        <p>Export a print-ready 1-page PDF or copy a clean HTML "Us vs. Them" table straight into Notion, HubSpot, or Docs.</p>
       </div>
     </div>
   </section>
 
   <div id="results"></div>
 
-  <section class="pilot-wrap" id="pilot">
+  <section class="pilot-wrap" id="pricing">
     <div class="pilot-card">
-      <div style="max-width:650px;">
-        <div class="benefit-tag mono" style="margin-bottom:8px;">FIRST 10 FOUNDING MEMBERS • 40% EARLY-BIRD LOCK-IN</div>
+      <div style="max-width:660px;">
+        <div class="benefit-tag mono" style="margin-bottom:8px;">COMMERCIAL ACCESS • INSTANT LICENSE KEY UNLOCK</div>
         <h2 style="margin:4px 0 8px;font-size:23px;color:var(--obsidian);">
-          Get Your Weekly 50-Lead AutoGTM Pack — <span class="price-strike">$49/mo</span> <span style="color:var(--emerald);">$29/mo USD</span>
+          Founder Pass <span style="color:var(--emerald);">$19 one-time</span> &nbsp;or&nbsp; Growth Radar <span style="color:var(--emerald);">$29/mo</span>
         </h2>
         <p style="margin:0;color:var(--text-secondary);font-size:14.5px;">
-          Our live studio unlocks all 4 Competitor Battlecards + 4 Target Customer Emails for free. Upgrade to <strong>AutoGTM Pro ($29/mo via PayPal or Debit/Credit Card)</strong> to receive 50 verified decision-maker leads &amp; custom outbound sequences every week.
+          Every visitor runs a full scan free with zero login to inspect Competitor #1, 1 verified pricing gap, and 2 Switch-Intent Leads. Unlock all 4 rivals, all 15 Switch-Intent Leads, and the 1-page PDF Battlecard in seconds.
         </p>
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-        <button type="button" class="cmd-btn" onclick="startCheckout()">
-          💳 Checkout $29 USD (PayPal / Card) →
-        </button>
-        <button type="button" class="btn-dl" onclick="openFounderPilotEmail()">
-          ✉️ Ask a Question (Gmail)
-        </button>
+        <a id="footerOnetimeLink" class="btn-dl" href="{{CHECKOUT_ONETIME_HREF}}"{{CHECKOUT_ONETIME_TARGET}}>{{CHECKOUT_ONETIME_FOOTER_LABEL}}</a>
+        <a id="footerMonthlyLink" class="cmd-btn" href="{{CHECKOUT_MONTHLY_HREF}}"{{CHECKOUT_MONTHLY_TARGET}}>{{CHECKOUT_MONTHLY_FOOTER_LABEL}}</a>
+        <button type="button" class="btn-dl" onclick="openUnlockModal('footer')">🔑 Have a License Key?</button>
       </div>
     </div>
   </section>
 
-  <div id="authModalBackdrop" class="auth-modal-backdrop">
-    <div class="auth-modal">
+  <!-- Native <dialog> Unlock Gate Modal (Modern Web Guidance compliant) -->
+  <dialog id="unlockModal" class="si-dialog" closedby="any" aria-labelledby="unlockModalTitle">
+    <div class="dialog-inner">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-        <div class="benefit-tag mono">STAR INTEL ACCOUNT</div>
-        <button type="button" onclick="closeAuthModal()" style="background:none;border:none;font-size:18px;cursor:pointer;color:var(--muted);">✕</button>
+        <span class="benefit-tag mono">UNLOCK FULL COMPETITIVE RADAR</span>
+        <form method="dialog" style="margin:0;">
+          <button type="submit" aria-label="Close unlock dialog" style="background:none;border:none;font-size:18px;cursor:pointer;color:var(--muted);min-inline-size:32px;min-block-size:32px;">✕</button>
+        </form>
       </div>
 
-      <h3 style="margin:0 0 6px;font-size:20px;color:var(--obsidian);" id="authModalTitle">Create Account or Sign In</h3>
+      <h1 id="unlockModalTitle" class="dialog-title">Unlock Competitors #2–#4, 15 Switch Leads &amp; PDF Battlecard</h1>
+      <p style="margin:0;font-size:13.5px;color:var(--text-secondary);" id="unlockModalSub">
+        Choose a one-time Founder Pass or ongoing Growth Radar, then paste your license key from your checkout receipt below to unlock immediately.
+      </p>
+
+      <div class="plan-grid">
+        <div class="plan-card">
+          <div>
+            <div class="mono" style="font-size:11px;font-weight:700;color:var(--muted);">ONE-TIME PASS</div>
+            <div style="font-weight:800;font-size:15px;margin-top:2px;">Founder Pass</div>
+            <div class="plan-price">$19 <span style="font-size:12px;font-weight:600;color:var(--muted);">one-time</span></div>
+            <ul class="plan-list">
+              <li>All 4 Competitors &amp; pricing provenance</li>
+              <li>All 15 live Switch-Intent Buyer Leads</li>
+              <li>1-Page PDF Battlecard &amp; HTML table copy</li>
+            </ul>
+          </div>
+          <a id="checkoutOnetimeLink" class="plan-cta" href="{{CHECKOUT_ONETIME_HREF}}"{{CHECKOUT_ONETIME_TARGET}}>{{CHECKOUT_ONETIME_LABEL}}</a>
+        </div>
+
+        <div class="plan-card recommended">
+          <div>
+            <div class="mono" style="font-size:11px;font-weight:700;color:var(--emerald);">MOST POPULAR</div>
+            <div style="font-weight:800;font-size:15px;margin-top:2px;">Growth Radar</div>
+            <div class="plan-price">$29 <span style="font-size:12px;font-weight:600;color:var(--muted);">/month</span></div>
+            <ul class="plan-list">
+              <li>Unlimited full teardowns &amp; battlecards</li>
+              <li>Daily fresh 15 Switch-Intent Leads</li>
+              <li>CSV exports &amp; ongoing rival monitoring</li>
+            </ul>
+          </div>
+          <a id="checkoutMonthlyLink" class="plan-cta" href="{{CHECKOUT_MONTHLY_HREF}}"{{CHECKOUT_MONTHLY_TARGET}}>{{CHECKOUT_MONTHLY_LABEL}}</a>
+        </div>
+      </div>
+
+      <div class="key-verify-box">
+        <label for="unlockKeyInput" class="mono" style="font-size:11px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;">
+          Already purchased? Activate your license key
+        </label>
+        <div id="unlockErrorBox" style="display:none;background:var(--rose-bg);border:1px solid #FECDD3;color:var(--rose);padding:8px 12px;border-radius:8px;font-size:12.5px;font-weight:600;margin-top:8px;"></div>
+        <div id="unlockSuccessBox" style="display:none;background:var(--emerald-bg);border:1px solid var(--emerald-border);color:#065F46;padding:8px 12px;border-radius:8px;font-size:12.5px;font-weight:600;margin-top:8px;"></div>
+        <div class="key-input-row">
+          <input type="text" id="unlockKeyInput" class="auth-input" style="margin:0;flex:1;" placeholder="SI-FP-XXXXXX-XXXXXX" autofocus onkeydown="if(event.key==='Enter'){event.preventDefault();submitLicenseKey();}" />
+          <button type="button" id="unlockSubmitBtn" class="cmd-btn" style="padding:10px 18px;" onclick="submitLicenseKey()">Verify &amp; Unlock →</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native <dialog> Founder Account Modal (preserved for existing auth flow) -->
+  <dialog id="authModal" class="si-dialog" style="max-width:440px;" closedby="any" aria-labelledby="authModalTitle">
+    <div class="dialog-inner">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <span class="benefit-tag mono">STAR INTEL ACCOUNT</span>
+        <form method="dialog" style="margin:0;">
+          <button type="submit" aria-label="Close account dialog" style="background:none;border:none;font-size:18px;cursor:pointer;color:var(--muted);min-inline-size:32px;min-block-size:32px;">✕</button>
+        </form>
+      </div>
+
+      <h1 id="authModalTitle" class="dialog-title">Create Account or Sign In</h1>
       <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);" id="authModalDesc">
-        Sign in or create your free founder account to export verified CSVs and upgrade to AutoGTM Pro.
+        Optional: link your work email to save scan history across sessions.
       </p>
 
       <div style="display:flex;gap:6px;background:var(--surface-subtle);padding:4px;border-radius:10px;border:1px solid var(--border);margin-bottom:16px;">
@@ -950,16 +1198,15 @@
 
       <div>
         <input type="hidden" id="authModeField" value="signup" />
+        <label for="authEmailInput" style="font-size:11px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;">Work / Founder Email *</label>
+        <input type="email" id="authEmailInput" class="auth-input" placeholder="founder@yourstartup.com" autofocus />
 
-        <label style="font-size:11px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;">Work / Founder Email *</label>
-        <input type="email" id="authEmailInput" class="auth-input" placeholder="founder@yourstartup.com" />
-
-        <label style="font-size:11px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;">Password *</label>
+        <label for="authPasswordInput" style="font-size:11px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;">Password *</label>
         <input type="password" id="authPasswordInput" class="auth-input" placeholder="Minimum 6 characters" />
 
         <div id="signupDomainWrap">
-          <label style="font-size:11px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;">Your Startup Domain *</label>
-          <input type="text" id="authDomainInput" class="auth-input" placeholder="e.g., easi.run or signedreviews.com" />
+          <label for="authDomainInput" style="font-size:11px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;">Your Startup Domain *</label>
+          <input type="text" id="authDomainInput" class="auth-input" placeholder="e.g., easi.run or linear.app" />
         </div>
 
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px;">
@@ -968,7 +1215,7 @@
         </div>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <footer class="footer">
     Built by <strong>Idriss</strong> &nbsp;|&nbsp;
@@ -978,16 +1225,50 @@
   </footer>
 
 <script>
-var PAYPAL_URL = "https://www.paypal.com/ncp/payment/XKUVEJSB74V88";
+var CHECKOUT_CONFIG = __CHECKOUT_CONFIG_JSON__;
 var currentMode = "url";
 var lastData = null;
 var pendingActionAfterAuth = null;
+var unlockedState = { unlocked: false, plan: "Free Teaser" };
+var copyTimers = new WeakMap();
+var lastCopyAnnouncement = "";
+
+// Progressive enhancement fallback for <dialog closedby="any"> on browsers without native closedBy
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  var isOutsideDialog = function(e, dialog) {
+    var r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  document.querySelectorAll('dialog[closedby="any"]').forEach(function(dialog) {
+    var pressedOutside = false;
+    dialog.addEventListener("pointerdown", function(e) { pressedOutside = isOutsideDialog(e, dialog); });
+    dialog.addEventListener("pointerup", function(e) {
+      if (pressedOutside && isOutsideDialog(e, dialog)) dialog.close();
+    });
+  });
+}
 
 function getSavedEmail() {
-  try {
-    return window.localStorage.getItem("star_intel_email") || "";
-  } catch (e) {
-    return "";
+  try { return window.localStorage.getItem("star_intel_email") || ""; } catch (e) { return ""; }
+}
+
+function getSavedLicenseKey() {
+  try { return window.localStorage.getItem("star_intel_license_key") || ""; } catch (e) { return ""; }
+}
+
+function updateNavLicenseBadge() {
+  var badge = document.getElementById("navLicenseBadge");
+  var unlockBtn = document.getElementById("navUnlockBtn");
+  if (!badge || !unlockBtn) return;
+  if (unlockedState.unlocked) {
+    badge.textContent = "✓ " + (unlockedState.plan || "UNLOCKED").toUpperCase();
+    badge.style.display = "inline-flex";
+    unlockBtn.textContent = "🔑 License Active";
+    unlockBtn.style.background = "var(--emerald)";
+  } else {
+    badge.style.display = "none";
+    unlockBtn.textContent = "🔓 Unlock Full Access ($19 / $29mo) →";
+    unlockBtn.style.background = "var(--obsidian)";
   }
 }
 
@@ -997,13 +1278,13 @@ function updateNavUserBadge() {
   var outBtn = document.getElementById("navLogoutBtn");
   if (!btn) return;
   if (email) {
-    btn.innerHTML = "✓ " + email;
+    btn.textContent = "✓ " + email;
     btn.style.background = "var(--emerald-bg)";
     btn.style.borderColor = "var(--emerald-border)";
     btn.style.color = "var(--emerald)";
     if (outBtn) outBtn.style.display = "inline-block";
   } else {
-    btn.innerHTML = "🔐 Sign In / Sign Up";
+    btn.textContent = "🔐 Sign In";
     btn.style.background = "var(--surface-subtle)";
     btn.style.borderColor = "var(--border-strong)";
     btn.style.color = "var(--obsidian)";
@@ -1019,6 +1300,117 @@ function logoutUser() {
   updateNavUserBadge();
 }
 
+function openUnlockModal(reason) {
+  var dlg = document.getElementById("unlockModal");
+  var errBox = document.getElementById("unlockErrorBox");
+  var okBox = document.getElementById("unlockSuccessBox");
+  var keyInp = document.getElementById("unlockKeyInput");
+  errBox.style.display = "none";
+  okBox.style.display = "none";
+  keyInp.value = getSavedLicenseKey();
+  var dom = (lastData && lastData.domain) ? lastData.domain : (document.getElementById("urlInput").value.trim() || "");
+  if (dom && CHECKOUT_CONFIG && CHECKOUT_CONFIG.contactEmail) {
+    if (!CHECKOUT_CONFIG.onetimeConfigured) {
+      var el1 = document.getElementById("checkoutOnetimeLink");
+      if (el1) el1.href = "mailto:" + CHECKOUT_CONFIG.contactEmail + "?subject=" + encodeURIComponent("Star Intel Founder Pass ($19) — " + dom) + "&body=" + encodeURIComponent("Hi,\n\nI would like to unlock Star Intel Founder Pass ($19 one-time) for " + dom + ".\n\nThanks!");
+    }
+    if (!CHECKOUT_CONFIG.monthlyConfigured) {
+      var el2 = document.getElementById("checkoutMonthlyLink");
+      if (el2) el2.href = "mailto:" + CHECKOUT_CONFIG.contactEmail + "?subject=" + encodeURIComponent("Star Intel Growth Radar ($29/mo) — " + dom) + "&body=" + encodeURIComponent("Hi,\n\nI would like to unlock Star Intel Growth Radar ($29/mo) for " + dom + ".\n\nThanks!");
+    }
+  }
+  if (reason === "battlecard") {
+    document.getElementById("unlockModalTitle").textContent = "Unlock the 1-Page Printable PDF Sales Battlecard";
+  } else if (reason === "leads") {
+    document.getElementById("unlockModalTitle").textContent = "Unlock All 15 Live Switch-Intent Buyer Leads";
+  } else {
+    document.getElementById("unlockModalTitle").textContent = "Unlock Competitors #2–#4, 15 Switch Leads & PDF Battlecard";
+  }
+  if (!dlg.open) dlg.showModal();
+}
+
+async function submitLicenseKey() {
+  var key = document.getElementById("unlockKeyInput").value.trim();
+  var errBox = document.getElementById("unlockErrorBox");
+  var okBox = document.getElementById("unlockSuccessBox");
+  var btn = document.getElementById("unlockSubmitBtn");
+
+  errBox.style.display = "none";
+  okBox.style.display = "none";
+  if (!key) {
+    errBox.textContent = "Please paste your license key first.";
+    errBox.style.display = "block";
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "Verifying...";
+  try {
+    var resp = await fetch("/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        license_key: key,
+        email: getSavedEmail(),
+        scan_id: (lastData && lastData.scan_id) ? lastData.scan_id : ""
+      })
+    });
+    var res = await resp.json();
+    if (!resp.ok || !res.unlocked) {
+      errBox.textContent = res.error || "Invalid or inactive license key.";
+      errBox.style.display = "block";
+      return;
+    }
+
+    try { window.localStorage.setItem("star_intel_license_key", res.license_key || key); } catch (e) {}
+    unlockedState = { unlocked: true, plan: res.plan || "Founder Pass" };
+    updateNavLicenseBadge();
+
+    okBox.textContent = "✓ Unlocked (" + unlockedState.plan + ")! Loading full report...";
+    okBox.style.display = "block";
+
+    if (res.scan) {
+      lastData = res.scan;
+      renderDashboard(lastData);
+    } else if (lastData && lastData.scan_id) {
+      var sResp = await fetch("/api/scan/" + encodeURIComponent(lastData.scan_id) + "?license_key=" + encodeURIComponent(key));
+      if (sResp.ok) {
+        lastData = await sResp.json();
+        renderDashboard(lastData);
+      }
+    }
+
+    setTimeout(function() {
+      var dlg = document.getElementById("unlockModal");
+      if (dlg.open) dlg.close();
+    }, 650);
+  } catch (err) {
+    errBox.textContent = "Network error while verifying license key. Please try again.";
+    errBox.style.display = "block";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Verify & Unlock →";
+  }
+}
+
+async function checkSavedLicenseOnBoot() {
+  var savedKey = getSavedLicenseKey();
+  try {
+    var qs = "?check=1" + (savedKey ? ("&license_key=" + encodeURIComponent(savedKey)) : "");
+    var resp = await fetch("/api/unlock" + qs);
+    var res = await resp.json();
+    if (res && res.unlocked) {
+      unlockedState = { unlocked: true, plan: res.plan || "Founder Pass" };
+      if (res.license_key) {
+        try { window.localStorage.setItem("star_intel_license_key", res.license_key); } catch (e) {}
+      }
+    } else {
+      unlockedState = { unlocked: false, plan: "Free Teaser" };
+    }
+  } catch (e) {}
+  updateNavLicenseBadge();
+}
+
 function switchAuthTab(mode) {
   document.getElementById("authModeField").value = mode;
   document.getElementById("tabSignupMode").classList.toggle("active", mode === "signup");
@@ -1028,10 +1420,10 @@ function switchAuthTab(mode) {
   var submitBtn = document.getElementById("authSubmitBtn");
   if (mode === "login") {
     domWrap.style.display = "none";
-    submitBtn.innerText = "Sign In & Continue →";
+    submitBtn.textContent = "Sign In & Continue →";
   } else {
     domWrap.style.display = "block";
-    submitBtn.innerText = "Create Account & Continue →";
+    submitBtn.textContent = "Create Account & Continue →";
   }
 }
 
@@ -1042,34 +1434,14 @@ function openAuthModal(reason) {
   var domInp = document.getElementById("authDomainInput");
   emailInp.value = getSavedEmail();
   domInp.value = (lastData && lastData.domain) ? lastData.domain : (document.getElementById("urlInput").value.trim() || "");
-
-  if (reason === "csv_comp" || reason === "csv_leads") {
-    document.getElementById("authModalTitle").innerText = "Sign In or Sign Up to Export CSV";
-    document.getElementById("authModalDesc").innerText = "Create a free account or sign in to download your verified CSV battlecard and buyer leads.";
-    switchAuthTab("signup");
-  } else if (reason === "checkout") {
-    document.getElementById("authModalTitle").innerText = "Sign Up / Sign In to Upgrade ($29/mo)";
-    document.getElementById("authModalDesc").innerText = "Please create your Star Intel account first so we can link your $29/mo AutoGTM Pro subscription and deliver your weekly 50-lead CSVs.";
-    switchAuthTab("signup");
-  } else {
-    document.getElementById("authModalTitle").innerText = "Star Intel Founder Account";
-    document.getElementById("authModalDesc").innerText = "Sign in to your existing workspace or create a new founder account.";
-    switchAuthTab("signup");
-  }
-  document.getElementById("authModalBackdrop").style.display = "flex";
-  emailInp.focus();
+  switchAuthTab(reason === "login" ? "login" : "signup");
+  var dlg = document.getElementById("authModal");
+  if (!dlg.open) dlg.showModal();
 }
 
 function closeAuthModal() {
-  document.getElementById("authModalBackdrop").style.display = "none";
-}
-
-function startCheckout() {
-  if (!getSavedEmail()) {
-    openAuthModal("checkout");
-    return;
-  }
-  window.open(PAYPAL_URL, "_blank", "noopener");
+  var dlg = document.getElementById("authModal");
+  if (dlg.open) dlg.close();
 }
 
 async function submitAuthModal() {
@@ -1081,7 +1453,7 @@ async function submitAuthModal() {
   var submitBtn = document.getElementById("authSubmitBtn");
 
   if (!email || !password) {
-    errBox.innerText = "Please enter both your email and password.";
+    errBox.textContent = "Please enter both your email and password.";
     errBox.style.display = "block";
     return;
   }
@@ -1093,9 +1465,8 @@ async function submitAuthModal() {
     var resp = await fetch("/api/auth" + qs);
     var res = await resp.json();
     if (!resp.ok || res.error) {
-      errBox.innerText = res.error || "Authentication failed. Please check your credentials.";
+      errBox.textContent = res.error || "Authentication failed. Please check your credentials.";
       errBox.style.display = "block";
-      submitBtn.disabled = false;
       return;
     }
     try {
@@ -1104,17 +1475,8 @@ async function submitAuthModal() {
     } catch (err) {}
     updateNavUserBadge();
     closeAuthModal();
-
-    if (pendingActionAfterAuth === "csv_comp") {
-      rawDownloadCSV();
-    } else if (pendingActionAfterAuth === "csv_leads") {
-      rawDownloadLeadsCSV();
-    } else if (pendingActionAfterAuth === "checkout") {
-      window.open(PAYPAL_URL, "_blank", "noopener");
-    }
-    pendingActionAfterAuth = null;
   } catch (err) {
-    errBox.innerText = "Network error while signing in. Please try again.";
+    errBox.textContent = "Network error while signing in. Please try again.";
     errBox.style.display = "block";
   } finally {
     submitBtn.disabled = false;
@@ -1132,16 +1494,14 @@ function setMode(mode) {
     urlInp.placeholder = "Enter project name or future domain (e.g., CerebroSense or mystartup.ai)";
   } else {
     stealth.style.display = "none";
-    urlInp.placeholder = "Enter startup domain (e.g., easi.run, signedreviews.com, linear.app)";
+    urlInp.placeholder = "Enter startup domain (e.g., easi.run, linear.app, mintlify.com)";
   }
 }
 
 function fillAndRun(domain) {
   setMode("url");
   var inp = document.getElementById("urlInput");
-  if (inp) {
-    inp.value = domain;
-  }
+  if (inp) inp.value = domain;
   runAnalysis();
 }
 
@@ -1152,36 +1512,58 @@ function switchWsTab(tabId, btnEl) {
   btnEl.classList.add("active");
 }
 
-function flashBtn(btn, msg) {
-  var orig = btn.innerHTML;
-  btn.innerHTML = msg;
-  setTimeout(function() { btn.innerHTML = orig; }, 1800);
-}
-
-function copySafeText(text, btn) {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(function() {
-      flashBtn(btn, "✓ Copied!");
-    }).catch(function() { fallbackCopy(text, btn); });
-  } else {
-    fallbackCopy(text, btn);
+function legacyCopy(text) {
+  var prevFocus = document.activeElement;
+  var ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    return document.execCommand("copy");
+  } finally {
+    ta.remove();
+    if (prevFocus && prevFocus.focus) prevFocus.focus({ preventScroll: true });
   }
 }
 
-function fallbackCopy(text, btn) {
-  var ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  document.execCommand("copy");
-  document.body.removeChild(ta);
-  flashBtn(btn, "✓ Copied!");
+function reportCopyStatus(btn, ok) {
+  var tip = btn.nextElementSibling;
+  clearTimeout(copyTimers.get(btn));
+  btn.removeAttribute("data-copied");
+  btn.removeAttribute("data-failed");
+  var msg = ok ? "Copied!" : "Copy failed";
+  if (msg === lastCopyAnnouncement) msg += "\u00A0";
+  lastCopyAnnouncement = msg;
+  if (tip && tip.getAttribute("role") === "status") tip.textContent = "";
+  void btn.offsetWidth;
+  btn.setAttribute(ok ? "data-copied" : "data-failed", "");
+  requestAnimationFrame(function() {
+    if (tip && tip.getAttribute("role") === "status") tip.textContent = msg;
+  });
+  copyTimers.set(btn, setTimeout(function() {
+    btn.removeAttribute("data-copied");
+    btn.removeAttribute("data-failed");
+    if (tip && tip.getAttribute("role") === "status") tip.textContent = "";
+  }, 2000));
 }
 
-function getEditedBody(idx, fallback) {
-  var el = document.getElementById("draftBody_" + idx);
+async function copySafeText(text, btn) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      reportCopyStatus(btn, true);
+      return;
+    }
+    throw new Error("Clipboard API unavailable");
+  } catch (e) {
+    reportCopyStatus(btn, legacyCopy(text));
+  }
+}
+
+function getEditedBody(elId, fallback) {
+  var el = document.getElementById(elId);
   return el ? el.innerText.trim() : (fallback || "");
 }
 
@@ -1190,9 +1572,8 @@ function sendLeadViaGmail(idx) {
   var l = lastData.customer_prospects[idx];
   var to = encodeURIComponent(l.target_email || "");
   var su = encodeURIComponent(l.email_subject || "");
-  var body = encodeURIComponent(getEditedBody(idx, l.email_body));
-  var gmailUrl = "https://mail.google.com/mail/?view=cm&fs=1&to=" + to + "&su=" + su + "&body=" + body;
-  window.open(gmailUrl, "_blank", "noopener");
+  var body = encodeURIComponent(getEditedBody("draftBody_" + idx, l.email_body));
+  window.open("https://mail.google.com/mail/?view=cm&fs=1&to=" + to + "&su=" + su + "&body=" + body, "_blank", "noopener");
 }
 
 function sendLeadViaMailto(idx) {
@@ -1200,23 +1581,22 @@ function sendLeadViaMailto(idx) {
   var l = lastData.customer_prospects[idx];
   var to = encodeURIComponent(l.target_email || "");
   var su = encodeURIComponent(l.email_subject || "");
-  var body = encodeURIComponent(getEditedBody(idx, l.email_body));
+  var body = encodeURIComponent(getEditedBody("draftBody_" + idx, l.email_body));
   window.location.href = "mailto:" + to + "?subject=" + su + "&body=" + body;
 }
 
 function copyLeadPitch(idx, btn) {
   if (!lastData || !lastData.customer_prospects || !lastData.customer_prospects[idx]) return;
   var l = lastData.customer_prospects[idx];
-  var fullPitch = "To: " + (l.target_email || "") + "\nSubject: " + (l.email_subject || "") + "\n\n" + getEditedBody(idx, l.email_body);
+  var fullPitch = "To: " + (l.target_email || "") + "\nSubject: " + (l.email_subject || "") + "\n\n" + getEditedBody("draftBody_" + idx, l.email_body);
   copySafeText(fullPitch, btn);
 }
 
-function openFounderPilotEmail() {
-  var domain = (lastData && lastData.domain) ? lastData.domain : (document.getElementById("urlInput").value.trim() || "my startup");
-  var su = encodeURIComponent("Star Intel AutoGTM Pro — 50-Lead Batch for " + domain);
-  var body = encodeURIComponent("Hi Idriss,\n\nI ran " + domain + " on Star Intel and have a quick question about the 50-lead AutoGTM CSV:\n\nMy startup website: " + domain + "\nOur #1 ideal customer role: \n\nBest,");
-  var gmailUrl = "https://mail.google.com/mail/?view=cm&fs=1&to=jmakhanuh@gmail.com&su=" + su + "&body=" + body;
-  window.open(gmailUrl, "_blank", "noopener");
+function copySwitchReply(idx, btn) {
+  if (!lastData || !lastData.switch_leads || !lastData.switch_leads[idx]) return;
+  var sl = lastData.switch_leads[idx];
+  var txt = getEditedBody("switchReply_" + idx, sl.outreach_reply);
+  copySafeText(txt, btn);
 }
 
 async function runAnalysis() {
@@ -1227,12 +1607,12 @@ async function runAnalysis() {
   var resDiv = document.getElementById("results");
 
   if (!url && !desc) {
-    alert("Please enter a startup domain (e.g., easi.run) or a stealth description.");
+    alert("Please enter a startup domain (e.g., linear.app) or a stealth description.");
     return;
   }
 
   btn.disabled = true;
-  btn.innerText = "Running Live Teardown (~18s)...";
+  btn.textContent = "Scanning Pricing + Live Switch Leads...";
   resDiv.style.display = "none";
 
   var cards = ["stepCard1", "stepCard2", "stepCard3"];
@@ -1242,15 +1622,22 @@ async function runAnalysis() {
   var timer = setInterval(function() {
     stepIdx = (stepIdx + 1) % 3;
     cards.forEach(function(c, i) { document.getElementById(c).classList.toggle("active-step", i === stepIdx); });
-  }, 3000);
+  }, 2600);
 
   try {
     var userEmail = getSavedEmail();
-    var qs = "?url=" + encodeURIComponent(url) + "&desc=" + encodeURIComponent(desc) + "&icp=" + encodeURIComponent(icp) + "&email=" + encodeURIComponent(userEmail);
+    var licKey = getSavedLicenseKey();
+    var qs = "?url=" + encodeURIComponent(url) +
+      "&desc=" + encodeURIComponent(desc) +
+      "&icp=" + encodeURIComponent(icp) +
+      "&email=" + encodeURIComponent(userEmail) +
+      (licKey ? ("&license_key=" + encodeURIComponent(licKey)) : "");
     var resp = await fetch("/api/analyze" + qs);
     var data = await resp.json();
     if (data.error) throw new Error(data.error);
     lastData = data;
+    unlockedState = { unlocked: !!data.unlocked, plan: data.plan || "Free Teaser" };
+    updateNavLicenseBadge();
     renderDashboard(data);
     resDiv.scrollIntoView({ behavior: "smooth" });
   } catch (err) {
@@ -1259,63 +1646,55 @@ async function runAnalysis() {
     clearInterval(timer);
     cards.forEach(function(c) { document.getElementById(c).classList.remove("active-step"); });
     btn.disabled = false;
-    btn.innerText = "Launch Teardown →";
+    btn.textContent = "Run Free Scan →";
   }
 }
 
-function downloadCSV() {
-  if (!getSavedEmail()) { openAuthModal("csv_comp"); return; }
-  rawDownloadCSV();
+function openBattlecard() {
+  if (!lastData || !lastData.scan_id) return;
+  if (!lastData.unlocked) {
+    openUnlockModal("battlecard");
+    return;
+  }
+  var licKey = getSavedLicenseKey();
+  var url = "/battlecard/" + encodeURIComponent(lastData.scan_id) + (licKey ? ("?key=" + encodeURIComponent(licKey)) : "");
+  window.open(url, "_blank", "noopener");
 }
 
-function rawDownloadCSV() {
-  if (!lastData || !lastData.competitor_matrix) return;
-  var rows = lastData.competitor_matrix;
+function downloadCSV() {
+  if (!lastData || !lastData.unlocked) { openUnlockModal("csv"); return; }
+  var rows = lastData.competitor_matrix || [];
   var keys = [
-    "competitor_name",
-    "competitor_domain",
-    "pricing_model_and_cost",
-    "verification_status",
-    "pricing_source",
-    "check_date",
-    "core_product_strength",
-    "exploitable_product_gap",
-    "sales_displacement_wedge"
+    "competitor_name", "competitor_domain", "pricing_model_and_cost",
+    "verification_status", "pricing_source", "check_date",
+    "core_product_strength", "exploitable_product_gap", "sales_displacement_wedge"
   ];
   var csvLines = [keys.join(",")];
   rows.forEach(function(r) {
-    var line = keys.map(function(k) {
-      return '"' + String(r[k] || "").replace(/"/g, '""') + '"';
-    }).join(",");
-    csvLines.push(line);
+    csvLines.push(keys.map(function(k) { return '"' + String(r[k] || "").replace(/"/g, '""') + '"'; }).join(","));
   });
-  var blob = new Blob([csvLines.join("\n")], {type: "text/csv"});
+  var blob = new Blob([csvLines.join("\n")], { type: "text/csv" });
   var a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "StarIntel_Competitors_" + (lastData.startup_name || "Battlecard") + ".csv";
   a.click();
 }
 
-function downloadLeadsCSV() {
-  if (!getSavedEmail()) { openAuthModal("csv_leads"); return; }
-  rawDownloadLeadsCSV();
-}
-
-function rawDownloadLeadsCSV() {
-  if (!lastData || !lastData.customer_prospects) return;
-  var rows = lastData.customer_prospects;
-  var keys = ["customer_company", "customer_domain", "decision_maker_role", "target_email", "dns_status", "check_date", "buying_trigger", "email_subject", "email_body"];
+function downloadSwitchLeadsCSV() {
+  if (!lastData || !lastData.unlocked) { openUnlockModal("leads"); return; }
+  var rows = lastData.switch_leads || [];
+  var keys = [
+    "id", "competitor_targeted", "intent_type", "source_platform", "provenance_status",
+    "published_date", "thread_title", "source_url", "pain_snippet", "outreach_reply", "reply_provenance"
+  ];
   var csvLines = [keys.join(",")];
   rows.forEach(function(r) {
-    var line = keys.map(function(k) {
-      return '"' + String(r[k] || "").replace(/"/g, '""') + '"';
-    }).join(",");
-    csvLines.push(line);
+    csvLines.push(keys.map(function(k) { return '"' + String(r[k] || "").replace(/"/g, '""') + '"'; }).join(","));
   });
-  var blob = new Blob([csvLines.join("\n")], {type: "text/csv"});
+  var blob = new Blob([csvLines.join("\n")], { type: "text/csv" });
   var a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "StarIntel_Leads_" + (lastData.startup_name || "Prospects") + ".csv";
+  a.download = "StarIntel_SwitchLeads_" + (lastData.startup_name || "Leads") + ".csv";
   a.click();
 }
 
@@ -1327,14 +1706,195 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function renderCompetitorRow(c, checkDate, isLocked) {
+  var vStatus = String(c.verification_status || "unverified").toLowerCase();
+  var isObserved = vStatus.indexOf("observed") !== -1 && vStatus.indexOf("unverified") === -1;
+  var badgeClass = isObserved ? "badge-observed" : "badge-unverified";
+  var badgeLabel = isObserved ? "✓ OBSERVED PRICE" : "⚠ UNVERIFIED (INFERRED)";
+
+  var srcBlock = "";
+  if (!isLocked) {
+    var srcUrl = String(c.pricing_source || "").indexOf("http") === 0
+      ? c.pricing_source
+      : ("https://" + (c.competitor_domain || "example.com") + "/pricing");
+    srcBlock = '<div class="prov-meta mono">URL: <a href="' + escapeHtml(srcUrl) + '" target="_blank" rel="noopener" style="color:var(--obsidian);text-decoration:underline;">' + escapeHtml(srcUrl) + '</a><br>Checked: ' + escapeHtml(c.check_date || checkDate || "") + '</div>';
+  } else {
+    srcBlock = '<div class="prov-meta mono">URL: https://••••••/pricing • Checked: ' + escapeHtml(c.check_date || checkDate || "") + '</div>';
+  }
+
+  return '<tr>' +
+    '<td><strong style="color:var(--obsidian);">' + escapeHtml(c.competitor_name) + '</strong><br><span class="mono" style="color:var(--muted);font-size:12px">' + escapeHtml(c.competitor_domain) + '</span></td>' +
+    '<td>' +
+      '<div class="mono" style="background:var(--surface-subtle);border:1px solid var(--border);padding:4px 8px;border-radius:6px;font-size:12px;display:inline-block;color:var(--obsidian);font-weight:600;">' + escapeHtml(c.pricing_model_and_cost) + '</div><br>' +
+      '<span class="' + badgeClass + ' mono">' + badgeLabel + '</span>' +
+      srcBlock +
+    '</td>' +
+    '<td>' + escapeHtml(c.core_product_strength) + '</td>' +
+    '<td class="gap">' + escapeHtml(c.exploitable_product_gap) + '</td>' +
+    '<td class="wedge">' + escapeHtml(c.sales_displacement_wedge) + '</td>' +
+  '</tr>';
+}
+
+function renderSwitchLeadCard(sl, idx) {
+  var isObserved = String(sl.provenance_status || "").toLowerCase() === "observed";
+  var provBadge = isObserved
+    ? '<span class="badge-observed mono">✓ OBSERVED THREAD</span>'
+    : '<span class="badge-unverified mono">⚠ [Unverified / Inferred]</span>';
+  var replyTag = sl.reply_provenance === "ai_draft" ? "AI Drafted Reply" : "Template Draft Reply";
+  var locked = !!sl.locked;
+
+  if (locked) {
+    return '<div class="lead-card" aria-hidden="true">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">' +
+        '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">' +
+          '<span class="badge-intent mono">' + escapeHtml(sl.intent_type || "Switch Intent") + '</span>' +
+          '<span class="mono" style="font-size:11.5px;color:var(--muted);">' + escapeHtml(sl.source_platform || "Public Thread") + ' · vs ' + escapeHtml(sl.competitor_targeted || "Rival") + '</span>' +
+        '</div>' +
+        provBadge +
+      '</div>' +
+      '<div style="font-weight:700;font-size:15px;color:var(--obsidian);margin-bottom:6px;">' + escapeHtml(sl.thread_title) + '</div>' +
+      '<div class="pain-quote-box">' + escapeHtml(sl.pain_snippet) + '</div>' +
+      '<div class="email-draft">' + escapeHtml(sl.outreach_reply) + '</div>' +
+    '</div>';
+  }
+
+  return '<div class="lead-card">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">' +
+      '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">' +
+        '<span class="badge-intent mono">' + escapeHtml(sl.intent_type || "Switch Intent") + '</span>' +
+        '<span class="mono" style="font-size:11.5px;font-weight:600;color:var(--obsidian);">' + escapeHtml(sl.source_platform) + '</span>' +
+        '<span class="mono" style="font-size:11px;color:var(--muted);">· vs ' + escapeHtml(sl.competitor_targeted) + ' · ' + escapeHtml(sl.published_date || "") + '</span>' +
+      '</div>' +
+      provBadge +
+    '</div>' +
+    '<div style="font-weight:800;font-size:15.5px;color:var(--obsidian);margin-bottom:6px;">' +
+      (sl.source_url
+        ? '<a href="' + escapeHtml(sl.source_url) + '" target="_blank" rel="noopener" style="color:var(--obsidian);text-decoration:none;">' + escapeHtml(sl.thread_title) + ' ↗</a>'
+        : escapeHtml(sl.thread_title)) +
+    '</div>' +
+    '<div class="pain-quote-box"><strong class="mono" style="font-size:10.5px;text-transform:uppercase;">Observed Buyer Pain Quote:</strong><br>&ldquo;' + escapeHtml(sl.pain_snippet) + '&rdquo;</div>' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px;flex-wrap:wrap;">' +
+      '<span class="badge-draft mono">' + escapeHtml(replyTag) + ' • Editable</span>' +
+      '<span class="mono" style="font-size:10.5px;color:var(--muted);">Non-spammy founder reply</span>' +
+    '</div>' +
+    '<div class="email-draft" id="switchReply_' + idx + '" contenteditable="true" spellcheck="false">' + escapeHtml(sl.outreach_reply) + '</div>' +
+    '<div class="action-row">' +
+      (sl.source_url
+        ? '<a class="btn-gmail" href="' + escapeHtml(sl.source_url) + '" target="_blank" rel="noopener">↗ Open Public Thread</a>'
+        : '') +
+      '<span class="copy-inline-wrap">' +
+        '<button type="button" class="btn-mailto" onclick="copySwitchReply(' + idx + ', this)">📋 Copy Reply</button>' +
+        '<span class="copy-status-tip" role="status"></span>' +
+      '</span>' +
+    '</div>' +
+  '</div>';
+}
+
 function renderDashboard(d) {
+  var unlocked = !!d.unlocked;
   var p = d.pricing_and_packaging_strategy || {};
   var comps = d.competitor_matrix || [];
+  var switchLeads = d.switch_leads || [];
   var leads = d.customer_prospects || [];
   var plays = d.growth_playbooks || [];
+  var ts = d.teaser_summary || {};
+  var totalSwitch = ts.total_switch_leads || switchLeads.length;
+  var visibleSwitch = unlocked ? switchLeads.length : Math.min(2, switchLeads.length);
 
-  var leadsHtml = leads.map(function(l, idx) {
+  // 1. Competitor Matrix: Competitor #1 full, Competitors #2-#4 blurred/locked when not unlocked
+  var openComps = unlocked ? comps : comps.slice(0, 1);
+  var lockedComps = unlocked ? [] : comps.slice(1);
+
+  var openCompRows = openComps.map(function(c) { return renderCompetitorRow(c, d.check_date, false); }).join("");
+  var lockedCompSection = "";
+  if (lockedComps.length > 0) {
+    var lockedRows = lockedComps.map(function(c) { return renderCompetitorRow(c, d.check_date, true); }).join("");
+    lockedCompSection =
+      '<div class="teaser-blur" aria-hidden="true">' +
+        '<div class="teaser">' +
+          '<div class="table-wrap" style="margin-bottom:0;"><table><tbody>' + lockedRows + '</tbody></table></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="unlock-cta-bar">' +
+        '<div>' +
+          '<strong style="font-size:15px;color:var(--obsidian);">🔒 Competitors #2–#' + comps.length + ' Are Locked (' + lockedComps.map(function(x){ return escapeHtml(x.competitor_name); }).join(", ") + ')</strong>' +
+          '<div style="font-size:13px;color:var(--text-secondary);">Unlock verified pricing links, exploitable gaps, all 15 Switch-Intent Leads &amp; 1-page PDF Battlecard.</div>' +
+        '</div>' +
+        '<button type="button" class="cmd-btn" onclick="openUnlockModal(\'competitors\')">🔓 Unlock Full Matrix ($19 / $29mo) →</button>' +
+      '</div>';
+  }
+
+  // 2. Switch-Intent Buyer Leads: 2 preview leads full, remaining up to 15 blurred/locked when not unlocked
+  var openSwitch = unlocked ? switchLeads : switchLeads.slice(0, 2);
+  var lockedSwitch = unlocked ? [] : switchLeads.slice(2);
+  var openSwitchHtml = openSwitch.length
+    ? '<div class="grid-2">' + openSwitch.map(function(sl, i) { return renderSwitchLeadCard(sl, i); }).join("") + '</div>'
+    : '<div class="bento-card" style="margin-bottom:18px;color:var(--text-secondary);">No public switch-intent threads matched these exact competitor names today. Try re-scanning with a broader category domain.</div>';
+
+  var lockedSwitchSection = "";
+  if (!unlocked) {
+    var previewStubs = lockedSwitch.length > 0 ? lockedSwitch.slice(0, 4) : [
+      { locked: true, intent_type: "Alternative Search", source_platform: "Reddit / HN", competitor_targeted: (comps[1] && comps[1].competitor_name) || "Competitor #2", provenance_status: "observed", thread_title: "Locked buyer thread seeking alternative", pain_snippet: "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to access all live switch-intent leads.", outreach_reply: "Tailored non-spammy reply unlocked on activation." },
+      { locked: true, intent_type: "Pricing Pain", source_platform: "Hacker News", competitor_targeted: (comps[2] && comps[2].competitor_name) || "Competitor #3", provenance_status: "observed", thread_title: "Locked buyer thread discussing pricing friction", pain_snippet: "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to inspect exact buyer quotes and source links.", outreach_reply: "Tailored non-spammy reply unlocked on activation." }
+    ];
+    lockedSwitchSection =
+      '<div class="teaser-blur" aria-hidden="true">' +
+        '<div class="teaser"><div class="grid-2" style="margin-bottom:0;">' +
+          previewStubs.map(function(sl, idx) { return renderSwitchLeadCard(sl, idx + 2); }).join("") +
+        '</div></div>' +
+      '</div>' +
+      '<div class="unlock-cta-bar">' +
+        '<div>' +
+          '<strong style="font-size:15px;color:var(--obsidian);">🔒 Unlock Full Switch-Intent Lead Feed (Showing ' + visibleSwitch + ' of ' + Math.max(totalSwitch, visibleSwitch) + ' Found • Up to 15 Leads)</strong>' +
+          '<div style="font-size:13px;color:var(--text-secondary);">Get every live Reddit/HN/StackExchange source URL, exact buyer pain snippet &amp; tailored reply + CSV export.</div>' +
+        '</div>' +
+        '<button type="button" class="cmd-btn" onclick="openUnlockModal(\'leads\')">🔓 Unlock All Switch Leads →</button>' +
+      '</div>';
+  }
+
+  // 3. Pricing Gap & Strategy: 1 verified pricing/positioning gap in full; rest locked when not unlocked
+  var pStatus = String(p.pricing_verification_status || "unverified").toLowerCase();
+  var pBadge = (pStatus.indexOf("observed") !== -1 && pStatus.indexOf("unverified") === -1)
+    ? '<span class="badge-observed mono">✓ OBSERVED</span>'
+    : '<span class="badge-unverified mono">⚠ UNVERIFIED (INFERRED)</span>';
+  var pUrl = String(p.pricing_source || "").indexOf("http") === 0 ? p.pricing_source : ("https://" + (d.domain || "example.com") + "/pricing");
+
+  var playsHtml = plays.map(function(pl) {
+    return '<div class="bento-card">' +
+      '<div class="section-title mono">' + escapeHtml(pl.growth_channel) + '</div>' +
+      '<p style="color:var(--obsidian);margin-top:6px;font-weight:500;">' + escapeHtml(pl.tactical_action) + '</p>' +
+      '<div class="benefit-tag">ROI: ' + escapeHtml(pl.expected_roi) + '</div>' +
+    '</div>';
+  }).join("");
+
+  var extraStrategyHtml =
+    '<div class="bento-card" style="margin-bottom:16px;"><div class="section-title mono">Market Pricing Benchmark</div><p style="color:var(--obsidian);font-weight:500;margin-bottom:0;">' + escapeHtml(p.market_pricing_benchmark) + '</p></div>' +
+    '<div class="grid-3">' + playsHtml + '</div>' +
+    '<div class="bento-card" style="border-color:#FECDD3;background:var(--rose-bg);color:#9F1239;"><strong>Red-Team CSO Verdict:</strong> ' + escapeHtml(d.red_team_cso_verdict) + '</div>';
+
+  var strategyLockedWrap = unlocked
+    ? extraStrategyHtml
+    : ('<div class="teaser-blur" aria-hidden="true"><div class="teaser">' + extraStrategyHtml + '</div></div>' +
+       '<div class="unlock-cta-bar">' +
+         '<div><strong style="font-size:15px;color:var(--obsidian);">🔒 Category Pricing Benchmark, Growth Playbooks &amp; Red-Team CSO Verdict Locked</strong>' +
+         '<div style="font-size:13px;color:var(--text-secondary);">Unlock full competitive strategy + printable 1-page PDF Battlecard.</div></div>' +
+         '<button type="button" class="cmd-btn" onclick="openUnlockModal(\'strategy\')">🔓 Unlock Full Strategy →</button>' +
+       '</div>');
+
+  // 4. Buyer Emails (Prospect #1 full, #2-#4 locked when not unlocked)
+  var openProspects = unlocked ? leads : leads.slice(0, 1);
+  var lockedProspects = unlocked ? [] : leads.slice(1);
+  var renderProspectCard = function(l, idx, isLocked) {
     var initials = String(l.customer_company || "CO").slice(0, 2).toUpperCase();
+    if (isLocked) {
+      return '<div class="lead-card" aria-hidden="true">' +
+        '<div style="display:flex;gap:12px;align-items:center;"><div class="avatar-circle">' + escapeHtml(initials) + '</div>' +
+        '<div><strong>' + escapeHtml(l.customer_company) + '</strong> <span class="mono" style="font-size:12px;color:var(--muted);">· ' + escapeHtml(l.customer_domain) + '</span>' +
+        '<div style="font-size:12.5px;color:var(--text-secondary);">' + escapeHtml(l.decision_maker_role) + '</div></div></div>' +
+        '<div class="trigger-box">' + escapeHtml(l.buying_trigger) + '</div>' +
+        '<div class="email-draft">' + escapeHtml(l.email_body) + '</div>' +
+      '</div>';
+    }
     return '<div class="lead-card">' +
       '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">' +
         '<div style="display:flex;gap:12px;align-items:center;">' +
@@ -1344,9 +1904,7 @@ function renderDashboard(d) {
             '<span class="mono" style="font-size:12px;color:var(--muted);margin-left:6px;">· ' + escapeHtml(l.customer_domain) + '</span>' +
             '<div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
               '<span>' + escapeHtml(l.decision_maker_role) + '</span>' +
-              '<button type="button" class="email-badge mono" onclick="sendLeadViaGmail(' + idx + ')" title="Click to open pre-filled draft in Gmail">' +
-                '✉️ ' + escapeHtml(l.target_email) + ' (Draft in Gmail ↗)' +
-              '</button>' +
+              '<button type="button" class="email-badge mono" onclick="sendLeadViaGmail(' + idx + ')">✉️ ' + escapeHtml(l.target_email) + ' (Gmail ↗)</button>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -1360,82 +1918,92 @@ function renderDashboard(d) {
       '<div class="email-draft" id="draftBody_' + idx + '" contenteditable="true" spellcheck="false">' + escapeHtml(l.email_body) + '</div>' +
       '<div class="action-row">' +
         '<button type="button" class="btn-gmail" onclick="sendLeadViaGmail(' + idx + ')">✉️ Open Draft in Gmail ↗</button>' +
-        '<button type="button" class="btn-mailto" onclick="sendLeadViaMailto(' + idx + ')">↗ Default Mail App</button>' +
-        '<button type="button" class="btn-mailto" onclick="copyLeadPitch(' + idx + ', this)">📋 Copy Text</button>' +
+        '<button type="button" class="btn-mailto" onclick="sendLeadViaMailto(' + idx + ')">↗ Mail App</button>' +
+        '<span class="copy-inline-wrap">' +
+          '<button type="button" class="btn-mailto" onclick="copyLeadPitch(' + idx + ', this)">📋 Copy Text</button>' +
+          '<span class="copy-status-tip" role="status"></span>' +
+        '</span>' +
       '</div>' +
     '</div>';
-  }).join("");
+  };
 
-  var rowsHtml = comps.map(function(c) {
-    var vStatus = String(c.verification_status || "unverified").toLowerCase();
-    var isObserved = vStatus.indexOf("observed") !== -1 && vStatus.indexOf("unverified") === -1;
-    var badgeClass = isObserved ? "badge-observed" : "badge-unverified";
-    var badgeLabel = isObserved ? "✓ OBSERVED PRICE" : "⚠ UNVERIFIED (INFERRED)";
-    var srcUrl = String(c.pricing_source || "").indexOf("http") === 0 ? c.pricing_source : ("https://" + (c.competitor_domain || "example.com") + "/pricing");
-    return '<tr>' +
-      '<td><strong style="color:var(--obsidian);">' + escapeHtml(c.competitor_name) + '</strong><br><span class="mono" style="color:var(--muted);font-size:12px">' + escapeHtml(c.competitor_domain) + '</span></td>' +
-      '<td>' +
-        '<div class="mono" style="background:var(--surface-subtle);border:1px solid var(--border);padding:4px 8px;border-radius:6px;font-size:12px;display:inline-block;color:var(--obsidian);font-weight:600;">' + escapeHtml(c.pricing_model_and_cost) + '</div><br>' +
-        '<span class="' + badgeClass + ' mono">' + badgeLabel + '</span>' +
-        '<div class="prov-meta mono">URL: <a href="' + escapeHtml(srcUrl) + '" target="_blank" rel="noopener" style="color:var(--obsidian);text-decoration:underline;">' + escapeHtml(srcUrl) + '</a><br>Checked: ' + escapeHtml(c.check_date || d.check_date || "") + '</div>' +
-      '</td>' +
-      '<td>' + escapeHtml(c.core_product_strength) + '</td>' +
-      '<td class="gap">' + escapeHtml(c.exploitable_product_gap) + '</td>' +
-      '<td class="wedge">' + escapeHtml(c.sales_displacement_wedge) + '</td>' +
-    '</tr>';
-  }).join("");
+  var prospectsHtml = '<div class="grid-2">' + openProspects.map(function(l, i) { return renderProspectCard(l, i, false); }).join("") + '</div>';
+  if (lockedProspects.length > 0) {
+    prospectsHtml +=
+      '<div class="teaser-blur" aria-hidden="true"><div class="teaser"><div class="grid-2" style="margin-bottom:0;">' +
+        lockedProspects.map(function(l, i) { return renderProspectCard(l, i + 1, true); }).join("") +
+      '</div></div></div>' +
+      '<div class="unlock-cta-bar">' +
+        '<div><strong style="font-size:15px;color:var(--obsidian);">🔒 ' + lockedProspects.length + ' More Target Buyer Emails Locked</strong>' +
+        '<div style="font-size:13px;color:var(--text-secondary);">Unlock all outbound drafts, Switch-Intent Leads &amp; printable Battlecard.</div></div>' +
+        '<button type="button" class="cmd-btn" onclick="openUnlockModal(\'prospects\')">🔓 Unlock Full Access →</button>' +
+      '</div>';
+  }
 
-  var playsHtml = plays.map(function(pl) {
-    return '<div class="bento-card">' +
-      '<div class="section-title mono">' + escapeHtml(pl.growth_channel) + '</div>' +
-      '<p style="color:var(--obsidian);margin-top:6px;font-weight:500;">' + escapeHtml(pl.tactical_action) + '</p>' +
-      '<div class="benefit-tag">ROI: ' + escapeHtml(pl.expected_roi) + '</div>' +
-    '</div>';
-  }).join("");
+  var teaserBanner = unlocked
+    ? ''
+    : '<div class="teaser-notice">' +
+        '<div><strong>Free 1-Competitor Teaser Active:</strong> Viewing Competitor #1, 1 verified pricing/positioning gap &amp; 2 preview Switch-Intent Leads in full. Competitors #2–#' + Math.max(comps.length, 4) + ', all 15 Switch-Intent Leads &amp; the 1-Page PDF Battlecard are locked.</div>' +
+        '<button type="button" class="cmd-btn" style="padding:8px 14px;font-size:12.5px;" onclick="openUnlockModal(\'banner\')">🔓 Unlock Full Dossier →</button>' +
+      '</div>';
 
-  var pStatus = String(p.pricing_verification_status || "observed").toLowerCase();
-  var pBadge = (pStatus.indexOf("observed") !== -1 && pStatus.indexOf("unverified") === -1)
-    ? '<span class="badge-observed mono">✓ OBSERVED</span>'
-    : '<span class="badge-unverified mono">⚠ UNVERIFIED (INFERRED)</span>';
-  var pUrl = String(p.pricing_source || "").indexOf("http") === 0 ? p.pricing_source : ("https://" + (d.domain || "example.com") + "/pricing");
+  var swMeta = d.switch_leads_meta || {};
+  var swCacheNote = swMeta.cached ? "SQLite Date Cache Hit (Instant)" : "Live Parallel Thread Recon";
 
   var resDiv = document.getElementById("results");
   resDiv.innerHTML =
     '<div class="res-banner">' +
       '<div>' +
-        '<div class="section-title mono" style="color:var(--emerald);">● OUTREACH & BATTLECARD READY • CHECKED ' + escapeHtml(d.check_date || "") + '</div>' +
-        '<h2 style="margin:4px 0;color:var(--obsidian);">' + escapeHtml(d.startup_name || d.domain) + ' — GTM & Competitive Dossier</h2>' +
+        '<div class="section-title mono" style="color:var(--emerald);">● ' + (unlocked ? ('UNLOCKED (' + escapeHtml(d.plan || 'PRO') + ')') : 'FREE TEASER SCAN') + ' • CHECKED ' + escapeHtml(d.check_date || "") + ' • ID: ' + escapeHtml(d.scan_id || "") + '</div>' +
+        '<h2 style="margin:4px 0;color:var(--obsidian);">' + escapeHtml(d.startup_name || d.domain) + ' — Competitive &amp; Switch-Intent Dossier</h2>' +
         '<div style="font-size:14px;color:var(--text-secondary);margin-top:4px;">' + escapeHtml(d.core_product_summary) + '</div>' +
       '</div>' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;">' +
-        '<button type="button" class="btn-dl" onclick="downloadLeadsCSV()">⬇ Export Leads (.CSV)</button>' +
-        '<button type="button" class="btn-dl" onclick="downloadCSV()">⬇ Export Battlecard (.CSV)</button>' +
-        '<button type="button" class="cmd-btn" onclick="startCheckout()">💳 Unlock 50-Lead Pack ($29 USD) →</button>' +
+        '<button type="button" class="' + (unlocked ? 'cmd-btn' : 'btn-dl') + '" onclick="openBattlecard()">' + (unlocked ? '🖨️ 1-Page PDF Battlecard ↗' : '🔒 1-Page PDF Battlecard') + '</button>' +
+        '<button type="button" class="btn-dl" onclick="downloadSwitchLeadsCSV()">' + (unlocked ? '⬇ Export Switch Leads (.CSV)' : '🔒 Switch Leads (.CSV)') + '</button>' +
+        '<button type="button" class="btn-dl" onclick="downloadCSV()">' + (unlocked ? '⬇ Export Battlecard (.CSV)' : '🔒 Battlecard (.CSV)') + '</button>' +
       '</div>' +
     '</div>' +
+    teaserBanner +
     '<div class="ws-tabs">' +
-      '<button type="button" class="ws-tab active" onclick="switchWsTab(\'paneComps\', this)">🏢 Companies & Matrix (' + comps.length + ')</button>' +
-      '<button type="button" class="ws-tab" onclick="switchWsTab(\'paneLeads\', this)">✉️ Buyer Emails (' + leads.length + ' Valid)</button>' +
-      '<button type="button" class="ws-tab" onclick="switchWsTab(\'panePricing\', this)">📊 Pricing & Strategy</button>' +
+      '<button type="button" class="ws-tab active" onclick="switchWsTab(\'paneComps\', this)">🏢 Competitor Matrix (' + (unlocked ? comps.length : ('1/' + comps.length + ' Free')) + ')</button>' +
+      '<button type="button" class="ws-tab" onclick="switchWsTab(\'paneSwitch\', this)">🔥 Switch-Intent Leads (' + (unlocked ? totalSwitch : (visibleSwitch + '/' + Math.max(totalSwitch, 15) + ' Preview')) + ')</button>' +
+      '<button type="button" class="ws-tab" onclick="switchWsTab(\'panePricing\', this)">📊 Verified Pricing Gap &amp; Strategy</button>' +
+      '<button type="button" class="ws-tab" onclick="switchWsTab(\'paneLeads\', this)">✉️ Buyer Emails (' + (unlocked ? leads.length : ('1/' + leads.length)) + ')</button>' +
     '</div>' +
     '<div id="paneComps" class="tab-pane active">' +
-      '<div class="table-wrap"><table><thead><tr><th>Competitor</th><th>Pricing, Provenance & Check Date</th><th>Core Strength</th><th>Exploitable Product Gap</th><th>Sales Displacement Wedge</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
+      '<div class="table-wrap"><table><thead><tr><th>Competitor</th><th>Pricing, Provenance &amp; Check Date</th><th>Core Strength</th><th>Exploitable Product Gap</th><th>Sales Displacement Wedge</th></tr></thead><tbody>' + openCompRows + '</tbody></table></div>' +
+      lockedCompSection +
     '</div>' +
-    '<div id="paneLeads" class="tab-pane"><div class="grid-2">' + leadsHtml + '</div></div>' +
-    '<div id="panePricing" class="tab-pane">' +
-      '<div class="grid-3">' +
-        '<div class="bento-card"><div class="section-title mono">Target Model ' + pBadge + '</div><p style="color:var(--obsidian);font-weight:500;">' + escapeHtml(p.current_or_inferred_model) + '</p><div class="prov-meta mono">URL: <a href="' + escapeHtml(pUrl) + '" target="_blank" rel="noopener" style="color:var(--obsidian);text-decoration:underline;">' + escapeHtml(pUrl) + '</a> • Checked: ' + escapeHtml(d.check_date || "") + '</div></div>' +
-        '<div class="bento-card"><div class="section-title mono">Market Pricing Benchmark</div><p style="color:var(--obsidian);font-weight:500;">' + escapeHtml(p.market_pricing_benchmark) + '</p></div>' +
-        '<div class="bento-card"><div class="section-title mono">Recommended Pricing Wedge</div><p style="color:var(--emerald);font-weight:600;">' + escapeHtml(p.recommended_pricing_wedge) + '</p></div>' +
+    '<div id="paneSwitch" class="tab-pane">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">' +
+        '<div class="mono" style="font-size:11.5px;color:var(--text-secondary);"><strong>Provenance:</strong> <span class="badge-observed">✓ OBSERVED THREAD</span> = Live public post URL &amp; verbatim pain quote &nbsp;|&nbsp; <span class="badge-draft">Drafted Reply</span> = Tailored non-spammy suggestion</div>' +
+        '<span class="mono" style="font-size:11px;color:var(--emerald);font-weight:700;">● ' + escapeHtml(swCacheNote) + '</span>' +
       '</div>' +
-      '<div class="grid-3">' + playsHtml + '</div>' +
-      '<div class="bento-card" style="border-color:#FECDD3;background:var(--rose-bg);color:#9F1239;"><strong>Red-Team CSO Verdict:</strong> ' + escapeHtml(d.red_team_cso_verdict) + '</div>' +
-    '</div>';
+      openSwitchHtml +
+      lockedSwitchSection +
+    '</div>' +
+    '<div id="panePricing" class="tab-pane">' +
+      '<div class="grid-2">' +
+        '<div class="bento-card">' +
+          '<div class="section-title mono">Target Pricing Model ' + pBadge + '</div>' +
+          '<p style="color:var(--obsidian);font-weight:600;margin:8px 0;">' + escapeHtml(p.current_or_inferred_model) + '</p>' +
+          '<div class="prov-meta mono">URL: <a href="' + escapeHtml(pUrl) + '" target="_blank" rel="noopener" style="color:var(--obsidian);text-decoration:underline;">' + escapeHtml(pUrl) + '</a> • Checked: ' + escapeHtml(d.check_date || "") + '</div>' +
+        '</div>' +
+        '<div class="bento-card" style="border-color:var(--emerald-border);background:var(--emerald-bg);">' +
+          '<div class="section-title mono" style="color:#065F46;">✓ VERIFIED PRICING &amp; POSITIONING GAP #1 (FULL FREE PREVIEW)</div>' +
+          '<p style="color:#065F46;font-weight:700;margin:8px 0 0;">' + escapeHtml(p.recommended_pricing_wedge) + '</p>' +
+        '</div>' +
+      '</div>' +
+      strategyLockedWrap +
+    '</div>' +
+    '<div id="paneLeads" class="tab-pane">' + prospectsHtml + '</div>';
   resDiv.style.display = "block";
 }
 
-window.addEventListener("DOMContentLoaded", function() {
+window.addEventListener("DOMContentLoaded", async function() {
   updateNavUserBadge();
+  await checkSavedLicenseOnBoot();
   if (window.location.search.indexOf("checkout=success") !== -1) {
     document.getElementById("checkoutBanner").style.display = "block";
   }

@@ -31,13 +31,29 @@ for env_file in [".env", "../.env"]:
                     k, v = line.split("=", 1)
                     os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
-DB_PATH = "star_intel_v2.db"
+def _resolve_scrape_db_path() -> str:
+    explicit = os.getenv("SCRAPE_CACHE_DB_PATH", "").strip()
+    if explicit:
+        return explicit
+    main_db = os.getenv("SQLITE_DB_PATH", "").strip()
+    if main_db:
+        parent = os.path.dirname(main_db)
+        if parent:
+            return os.path.join(parent, "star_intel_v2.db")
+    return "star_intel_v2.db"
+
+
+DB_PATH = _resolve_scrape_db_path()
 OUTPUT_DIR = "briefings"
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 
 def init_db():
-    conn = sqlite3.connect(DB_PATH)
+    db_path = _resolve_scrape_db_path()
+    parent = os.path.dirname(os.path.abspath(db_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=15)
     c = conn.cursor()
     c.execute("""
         CREATE TABLE IF NOT EXISTS scrape_cache (
@@ -52,14 +68,18 @@ def init_db():
 
 def fetch_web_signal(url_or_query: str) -> str:
     target = url_or_query.strip()
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute("SELECT content FROM scrape_cache WHERE query = ?", (target,))
-    row = c.fetchone()
-    conn.close()
-    if row:
-        print(f"    [Cache Hit] {target[:55]}")
-        return row[0]
+    db_path = _resolve_scrape_db_path()
+    try:
+        conn = sqlite3.connect(db_path, timeout=15)
+        c = conn.cursor()
+        c.execute("SELECT content FROM scrape_cache WHERE query = ?", (target,))
+        row = c.fetchone()
+        conn.close()
+        if row:
+            print(f"    [Cache Hit] {target[:55]}")
+            return row[0]
+    except Exception:
+        pass
 
     if not target.startswith("http"):
         if "." in target and " " not in target:
@@ -80,13 +100,16 @@ def fetch_web_signal(url_or_query: str) -> str:
         with urllib.request.urlopen(req, timeout=20) as resp:
             text = resp.read().decode("utf-8", errors="ignore")[:8500]
             if len(text) > 100:
-                conn = sqlite3.connect(DB_PATH)
-                conn.execute(
-                    "INSERT OR REPLACE INTO scrape_cache (query, content, timestamp) VALUES (?, ?, ?)",
-                    (target, text, datetime.now(timezone.utc).isoformat())
-                )
-                conn.commit()
-                conn.close()
+                try:
+                    conn = sqlite3.connect(db_path, timeout=15)
+                    conn.execute(
+                        "INSERT OR REPLACE INTO scrape_cache (query, content, timestamp) VALUES (?, ?, ?)",
+                        (target, text, datetime.now(timezone.utc).isoformat())
+                    )
+                    conn.commit()
+                    conn.close()
+                except Exception:
+                    pass
             return text
     except Exception as e:
         return f"Context for {url_or_query}: {e}"
@@ -133,8 +156,7 @@ def fetch_active_groq_models(api_key: str) -> list:
 def call_llm(system_prompt: str, user_prompt: str) -> dict:
     api_key = os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY")
     if not api_key:
-        print("[!] ERROR: Missing GROQ_API_KEY in .env")
-        sys.exit(1)
+        raise RuntimeError("Missing GROQ_API_KEY or OPENAI_API_KEY in environment.")
 
     models = fetch_active_groq_models(api_key)
     for model in models:

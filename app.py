@@ -1,64 +1,236 @@
 #!/usr/bin/env python3
 import os
+import re
+import copy
+import hmac
 import time
 import json
+import html
+import secrets
 import sqlite3
 import hashlib
 import urllib.parse
+import urllib.request
+from http.cookies import SimpleCookie
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
 from star_intel_growth import init_db, fetch_web_signal, verify_domain_and_emails, call_llm
+from switch_leads import init_switch_leads_db, find_switch_intent_leads
+from battlecard import render_battlecard_html, render_battlecard_locked_html
 
 PORT = int(os.getenv("PORT", 8080))
-PAYPAL_CHECKOUT_URL = "https://www.paypal.com/ncp/payment/XKUVEJSB74V88"
-DB_FILE = "star_intel_telemetry.db"
-ADMIN_KEY = os.getenv("ADMIN_KEY", "makhanu2026")
+MIN_ADMIN_SECRET_LEN = 12
 TEMPLATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_template.html")
+
+
+def get_db_file() -> str:
+    return (
+        os.getenv("SQLITE_DB_PATH", "").strip()
+        or os.getenv("STAR_INTEL_DB", "").strip()
+        or "star_intel_telemetry.db"
+    )
+
+
+def _is_valid_http_url(url: str) -> bool:
+    u = (url or "").strip()
+    return u.startswith("https://") or u.startswith("http://")
+
+
+def get_checkout_onetime_url() -> str:
+    for env_name in ("CHECKOUT_ONETIME_URL", "LEMONSQUEEZY_ONETIME_URL"):
+        val = os.getenv(env_name, "").strip()
+        if _is_valid_http_url(val):
+            return val
+    return ""
+
+
+def get_checkout_monthly_url() -> str:
+    for env_name in ("CHECKOUT_MONTHLY_URL", "LEMONSQUEEZY_MONTHLY_URL"):
+        val = os.getenv(env_name, "").strip()
+        if _is_valid_http_url(val):
+            return val
+    return ""
+
+
+def get_contact_email() -> str:
+    return os.getenv("CONTACT_EMAIL", "jmakhanuh@gmail.com").strip() or "jmakhanuh@gmail.com"
+
+
+def get_admin_secret() -> str:
+    """
+    Reads the required admin secret from environment variables with NO weak fallback.
+    Priority: ADMIN_PASSWORD -> ADMIN_TOKEN -> ADMIN_KEY.
+    """
+    for env_name in ("ADMIN_PASSWORD", "ADMIN_TOKEN", "ADMIN_KEY"):
+        val = os.getenv(env_name, "").strip()
+        if val:
+            return val
+    return ""
+
+
+def _build_fallback_mailto(plan_label: str) -> str:
+    email = get_contact_email()
+    su = urllib.parse.quote(f"Star Intel {plan_label} — License Key Request")
+    body = urllib.parse.quote(
+        f"Hi,\n\nI would like to unlock Star Intel ({plan_label}).\n"
+        f"My startup domain: \n\nPlease send a checkout link or license key. Thanks!"
+    )
+    return f"mailto:{email}?subject={su}&body={body}"
 
 
 def hash_pw(pw: str) -> str:
     return hashlib.sha256((pw or "").encode("utf-8")).hexdigest()
 
 
-def ensure_telemetry_tables():
-    conn = sqlite3.connect(DB_FILE)
+def _connect_db(db_file: str | None = None) -> sqlite3.Connection:
+    target = db_file or get_db_file()
+    parent = os.path.dirname(os.path.abspath(target))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    return sqlite3.connect(target, timeout=15)
+
+
+def sync_env_license_keys(db_file: str | None = None) -> int:
+    """
+    Idempotently upserts every license key from STAR_INTEL_LICENSE_KEYS into SQLite.
+    Ensures paid customer keys survive Render's ephemeral filesystem resets on redeploy/restart.
+    Supported formats (comma, semicolon, or newline separated):
+      - KEY
+      - KEY:Plan Name
+      - KEY:Plan Name:owner@domain.com
+    """
+    seed_raw = os.getenv("STAR_INTEL_LICENSE_KEYS", "").strip()
+    if not seed_raw:
+        return 0
+
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    conn = _connect_db(db_file)
     c = conn.cursor()
-    c.execute('''CREATE TABLE IF NOT EXISTS founder_users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        email TEXT UNIQUE,
-        password_hash TEXT DEFAULT '',
-        startup_domain TEXT,
-        plan TEXT DEFAULT 'Free Studio',
-        created_at TEXT,
-        last_active TEXT
-    )''')
+    upserted = 0
+    for token in re.split(r"[,;\n]+", seed_raw):
+        token = token.strip()
+        if not token:
+            continue
+        parts = [p.strip() for p in token.split(":")]
+        k_val = parts[0] if len(parts) >= 1 else ""
+        k_plan = parts[1] if len(parts) >= 2 and parts[1] else "Founder Pass"
+        k_email = parts[2].lower() if len(parts) >= 3 and parts[2] else ""
+        if not k_val:
+            continue
+        c.execute(
+            """INSERT INTO license_keys
+               (license_key, plan, status, owner_email, max_activations, activations, source, created_at)
+               VALUES (?, ?, 'active', ?, 25, 0, 'env_seed', ?)
+               ON CONFLICT(license_key) DO UPDATE SET
+                   plan = excluded.plan,
+                   status = 'active',
+                   owner_email = CASE WHEN excluded.owner_email != '' THEN excluded.owner_email ELSE license_keys.owner_email END,
+                   max_activations = MAX(license_keys.max_activations, excluded.max_activations),
+                   source = 'env_seed'""",
+            (k_val, k_plan, k_email, now),
+        )
+        upserted += 1
+
+    conn.commit()
+    conn.close()
+    return upserted
+
+
+def ensure_telemetry_tables(db_file: str | None = None):
+    target = db_file or get_db_file()
+    conn = _connect_db(target)
+    c = conn.cursor()
+    try:
+        c.execute("PRAGMA journal_mode=WAL;")
+    except Exception:
+        pass
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS founder_users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT UNIQUE,
+            password_hash TEXT DEFAULT '',
+            startup_domain TEXT,
+            plan TEXT DEFAULT 'Free Studio',
+            created_at TEXT,
+            last_active TEXT
+        )"""
+    )
     try:
         c.execute("ALTER TABLE founder_users ADD COLUMN password_hash TEXT DEFAULT ''")
     except Exception:
         pass
-    c.execute('''CREATE TABLE IF NOT EXISTS scan_logs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        domain TEXT,
-        user_email TEXT,
-        mode TEXT,
-        ip_addr TEXT,
-        created_at TEXT
-    )''')
-    c.execute('''CREATE TABLE IF NOT EXISTS analysis_cache (
-        cache_key TEXT PRIMARY KEY,
-        json_data TEXT,
-        created_ts INTEGER
-    )''')
+
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS scan_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            domain TEXT,
+            user_email TEXT,
+            mode TEXT,
+            ip_addr TEXT,
+            created_at TEXT
+        )"""
+    )
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS analysis_cache (
+            cache_key TEXT PRIMARY KEY,
+            json_data TEXT,
+            created_ts INTEGER
+        )"""
+    )
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS saved_scans (
+            scan_id TEXT PRIMARY KEY,
+            domain TEXT NOT NULL,
+            startup_name TEXT DEFAULT '',
+            scan_date TEXT NOT NULL,
+            user_email TEXT DEFAULT '',
+            full_json TEXT NOT NULL,
+            created_ts INTEGER NOT NULL
+        )"""
+    )
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS license_keys (
+            license_key TEXT PRIMARY KEY,
+            plan TEXT NOT NULL DEFAULT 'Founder Pass',
+            status TEXT NOT NULL DEFAULT 'active',
+            owner_email TEXT DEFAULT '',
+            max_activations INTEGER DEFAULT 10,
+            activations INTEGER DEFAULT 0,
+            source TEXT DEFAULT 'local',
+            created_at TEXT NOT NULL,
+            activated_at TEXT DEFAULT ''
+        )"""
+    )
     conn.commit()
     conn.close()
+
+    sync_env_license_keys(target)
+    init_switch_leads_db(target)
+
+
+def init_app():
+    """Startup hook called on boot to initialize SQLite tables and re-seed env license keys."""
+    ensure_telemetry_tables()
+    if os.getenv("LEMONSQUEEZY_VALIDATE_LIVE", "").strip() == "1":
+        if not (os.getenv("LEMONSQUEEZY_STORE_ID", "").strip() or os.getenv("LEMONSQUEEZY_PRODUCT_ID", "").strip()):
+            print(
+                "[SECURITY WARNING] LEMONSQUEEZY_VALIDATE_LIVE=1 is enabled without "
+                "LEMONSQUEEZY_STORE_ID or LEMONSQUEEZY_PRODUCT_ID. Set at least one in Render env."
+            )
+    if len(get_admin_secret()) < MIN_ADMIN_SECRET_LEN:
+        print(
+            "[SECURITY NOTICE] /admin routes are disabled until ADMIN_PASSWORD "
+            f"(>= {MIN_ADMIN_SECRET_LEN} chars) is configured in environment variables."
+        )
 
 
 def log_scan_event(domain, user_email, mode, ip_addr):
     try:
         ensure_telemetry_tables()
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        conn = sqlite3.connect(DB_FILE)
+        conn = _connect_db()
         c = conn.cursor()
         c.execute(
             "INSERT INTO scan_logs (domain, user_email, mode, ip_addr, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -66,11 +238,11 @@ def log_scan_event(domain, user_email, mode, ip_addr):
         )
         if user_email and "@" in user_email:
             c.execute(
-                '''INSERT INTO founder_users (email, startup_domain, created_at, last_active)
+                """INSERT INTO founder_users (email, startup_domain, created_at, last_active)
                    VALUES (?, ?, ?, ?)
                    ON CONFLICT(email) DO UPDATE SET
                    startup_domain=excluded.startup_domain,
-                   last_active=excluded.last_active''',
+                   last_active=excluded.last_active""",
                 (user_email.lower().strip(), domain, now, now),
             )
         conn.commit()
@@ -82,7 +254,7 @@ def log_scan_event(domain, user_email, mode, ip_addr):
 def get_cached_analysis(cache_key):
     try:
         ensure_telemetry_tables()
-        conn = sqlite3.connect(DB_FILE)
+        conn = _connect_db()
         c = conn.cursor()
         row = c.execute(
             "SELECT json_data, created_ts FROM analysis_cache WHERE cache_key = ?",
@@ -99,7 +271,7 @@ def get_cached_analysis(cache_key):
 def set_cached_analysis(cache_key, data_dict):
     try:
         ensure_telemetry_tables()
-        conn = sqlite3.connect(DB_FILE)
+        conn = _connect_db()
         c = conn.cursor()
         now_ts = int(datetime.now(timezone.utc).timestamp())
         c.execute(
@@ -112,20 +284,738 @@ def set_cached_analysis(cache_key, data_dict):
         pass
 
 
+def make_scan_id(cache_key: str, check_date: str) -> str:
+    digest = hashlib.sha256(f"{cache_key}|{check_date}".encode("utf-8")).hexdigest()
+    return f"si_{digest[:12]}"
+
+
+def save_scan_record(scan_id: str, data_dict: dict, user_email: str = ""):
+    try:
+        ensure_telemetry_tables()
+        now_ts = int(datetime.now(timezone.utc).timestamp())
+        conn = _connect_db()
+        conn.execute(
+            """INSERT OR REPLACE INTO saved_scans
+               (scan_id, domain, startup_name, scan_date, user_email, full_json, created_ts)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                scan_id,
+                str(data_dict.get("domain") or ""),
+                str(data_dict.get("startup_name") or ""),
+                str(data_dict.get("check_date") or datetime.now(timezone.utc).strftime("%Y-%m-%d")),
+                user_email or "",
+                json.dumps(data_dict),
+                now_ts,
+            ),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print("Saved scan warning:", e)
+
+
+def get_scan_record(scan_id: str) -> dict | None:
+    if not scan_id or not re.match(r"^[a-zA-Z0-9_-]{4,64}$", scan_id):
+        return None
+    try:
+        ensure_telemetry_tables()
+        conn = _connect_db()
+        row = conn.execute(
+            "SELECT full_json FROM saved_scans WHERE scan_id = ?",
+            (scan_id,),
+        ).fetchone()
+        conn.close()
+        if row and row[0]:
+            return json.loads(row[0])
+    except Exception:
+        pass
+    return None
+
+
+def create_license_key(
+    plan: str = "Founder Pass",
+    owner_email: str = "",
+    custom_key: str = "",
+    max_activations: int = 10,
+) -> str:
+    ensure_telemetry_tables()
+    prefix = "GR" if "growth" in (plan or "").lower() else "FP"
+    key = (
+        custom_key.strip()
+        if custom_key and custom_key.strip()
+        else f"SI-{prefix}-{secrets.token_hex(3).upper()}-{secrets.token_hex(3).upper()}"
+    )
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    conn = _connect_db()
+    conn.execute(
+        """INSERT OR REPLACE INTO license_keys
+           (license_key, plan, status, owner_email, max_activations, activations, source, created_at)
+           VALUES (?, ?, 'active', ?, ?, 0, 'admin', ?)""",
+        (key, plan or "Founder Pass", (owner_email or "").strip().lower(), int(max_activations), now),
+    )
+    conn.commit()
+    conn.close()
+    return key
+
+
+def validate_lemonsqueezy_response(
+    body: dict,
+    license_key: str,
+    expected_store_id: str | None = None,
+    expected_product_id: str | None = None,
+) -> dict | None:
+    """
+    Validates a LemonSqueezy /v1/licenses/validate JSON response and strictly enforces
+    configured LEMONSQUEEZY_STORE_ID and/or LEMONSQUEEZY_PRODUCT_ID pinning so keys
+    from unrelated stores or products cannot unlock Star Intel.
+    """
+    if not isinstance(body, dict) or body.get("valid") is not True:
+        return None
+
+    lk_obj = body.get("license_key") or {}
+    lk_status = str(lk_obj.get("status") or "active").lower()
+    if lk_status in ("expired", "disabled"):
+        return None
+
+    meta = body.get("meta") or {}
+    req_store = (
+        expected_store_id
+        if expected_store_id is not None
+        else os.getenv("LEMONSQUEEZY_STORE_ID", "")
+    ).strip()
+    req_product_raw = (
+        expected_product_id
+        if expected_product_id is not None
+        else os.getenv("LEMONSQUEEZY_PRODUCT_ID", "")
+    ).strip()
+
+    actual_store = str(meta.get("store_id") or "").strip()
+    actual_product = str(meta.get("product_id") or "").strip()
+
+    if req_store and actual_store != req_store:
+        return None
+
+    if req_product_raw:
+        allowed_products = {p.strip() for p in re.split(r"[,;\s]+", req_product_raw) if p.strip()}
+        if allowed_products and actual_product not in allowed_products:
+            return None
+
+    variant = str(meta.get("variant_name") or meta.get("product_name") or "Founder Pass")
+    plan = "Growth Radar" if ("growth" in variant.lower() or "month" in variant.lower()) else "Founder Pass"
+    email = str(meta.get("customer_email") or "").strip().lower()
+    return {
+        "license_key": license_key,
+        "plan": plan,
+        "status": "active",
+        "owner_email": email,
+        "source": "lemonsqueezy",
+    }
+
+
+def _validate_lemonsqueezy_remote(license_key: str) -> dict | None:
+    """Optional live validation against LemonSqueezy's License API when enabled via env."""
+    if os.getenv("LEMONSQUEEZY_VALIDATE_LIVE", "").strip() != "1":
+        return None
+    try:
+        payload = urllib.parse.urlencode({"license_key": license_key}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.lemonsqueezy.com/v1/licenses/validate",
+            data=payload,
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "StarIntel/4.1",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            validated = validate_lemonsqueezy_response(body, license_key)
+            if validated:
+                now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                conn = _connect_db()
+                conn.execute(
+                    """INSERT OR REPLACE INTO license_keys
+                       (license_key, plan, status, owner_email, max_activations, activations, source, created_at, activated_at)
+                       VALUES (?, ?, 'active', ?, 10, 1, 'lemonsqueezy', ?, ?)""",
+                    (
+                        validated["license_key"],
+                        validated["plan"],
+                        validated["owner_email"],
+                        now,
+                        now,
+                    ),
+                )
+                conn.commit()
+                conn.close()
+                return validated
+    except Exception:
+        pass
+    return None
+
+
+def verify_license_key(license_key: str, email: str = "", activate: bool = False) -> dict | None:
+    raw_key = (license_key or "").strip()
+    if not raw_key or len(raw_key) < 4:
+        return None
+    ensure_telemetry_tables()
+    conn = _connect_db()
+    c = conn.cursor()
+    row = c.execute(
+        """SELECT license_key, plan, status, owner_email, max_activations, activations, source
+           FROM license_keys
+           WHERE UPPER(license_key) = UPPER(?)""",
+        (raw_key,),
+    ).fetchone()
+
+    if not row:
+        conn.close()
+        return _validate_lemonsqueezy_remote(raw_key)
+
+    stored_key, plan, status, owner_email, max_act, activations, source = row
+    if str(status).lower() != "active":
+        conn.close()
+        return None
+    if activate and max_act and activations >= max_act:
+        if not (email and owner_email and email.lower().strip() == owner_email.lower().strip()):
+            conn.close()
+            return None
+
+    if activate:
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        new_owner = (email or "").strip().lower() or owner_email or ""
+        c.execute(
+            """UPDATE license_keys
+               SET activations = activations + 1,
+                   owner_email = CASE WHEN owner_email = '' THEN ? ELSE owner_email END,
+                   activated_at = ?
+               WHERE license_key = ?""",
+            (new_owner, now, stored_key),
+        )
+        if new_owner and "@" in new_owner:
+            c.execute(
+                "UPDATE founder_users SET plan = ?, last_active = ? WHERE email = ?",
+                (plan, now, new_owner),
+            )
+        conn.commit()
+
+    conn.close()
+    return {
+        "license_key": stored_key,
+        "plan": plan,
+        "status": "active",
+        "owner_email": owner_email or email,
+        "source": source,
+    }
+
+
+def _is_observed_status(status: str) -> bool:
+    s = str(status or "").lower()
+    return "observed" in s and "unverified" not in s and "inferred" not in s
+
+
+def enforce_provenance_labels(data: dict, clean_url: str, check_date: str) -> dict:
+    """Guarantees strict provenance separation across target pricing & all competitors."""
+    p_strat = data.get("pricing_and_packaging_strategy")
+    if not isinstance(p_strat, dict):
+        p_strat = {}
+        data["pricing_and_packaging_strategy"] = p_strat
+
+    raw_psrc = str(p_strat.get("pricing_source", "")).strip()
+    if not raw_psrc.startswith("http"):
+        p_strat["pricing_source"] = f"https://{clean_url}/pricing"
+
+    p_obs = _is_observed_status(p_strat.get("pricing_verification_status"))
+    p_model = str(p_strat.get("current_or_inferred_model") or "").strip()
+    if not p_obs and p_model and "[unverified" not in p_model.lower():
+        p_strat["current_or_inferred_model"] = f"[Unverified / Inferred] {p_model}"
+    p_strat["pricing_verification_status"] = "observed" if p_obs else "unverified (inferred)"
+
+    for c in data.get("competitor_matrix", []):
+        if not isinstance(c, dict):
+            continue
+        c["check_date"] = c.get("check_date") or check_date
+        if not c.get("verification_status"):
+            c["verification_status"] = (
+                "observed" if "$" in str(c.get("pricing_model_and_cost", "")) else "unverified"
+            )
+        c_obs = _is_observed_status(c.get("verification_status"))
+        c["verification_status"] = "observed" if c_obs else "unverified"
+        c_price = str(c.get("pricing_model_and_cost") or "").strip()
+        if not c_obs and c_price and "[unverified" not in c_price.lower():
+            c["pricing_model_and_cost"] = f"[Unverified / Inferred] {c_price}"
+
+        dom = (
+            str(c.get("competitor_domain", "competitor.com"))
+            .replace("https://", "")
+            .replace("http://", "")
+            .split("/")[0]
+            .strip()
+        )
+        raw_src = str(c.get("pricing_source", "")).strip()
+        if not raw_src.startswith("http"):
+            c["pricing_source"] = f"https://{dom}/pricing"
+        else:
+            c["pricing_source"] = raw_src.split(" ")[0].strip()
+
+    return data
+
+
+def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
+    """
+    Free 1-Competitor Teaser Gate (zero login required):
+    - Displays Competitor #1 in full
+    - Displays 1 verified pricing/positioning gap in full
+    - Displays 2 preview Switch-Intent Leads in full
+    - Server-side redacts & marks locked: Competitors #2-#4, Switch-Intent Leads #3-#15,
+      additional buyer emails, growth playbooks, CSO verdict, and Printable Battlecard export.
+    """
+    gated = copy.deepcopy(full_data)
+    gated["unlocked"] = False
+    gated["plan"] = "Free Teaser"
+    gated["scan_id"] = scan_id
+    gated["battlecard_url"] = f"/battlecard/{scan_id}"
+
+    full_comps = gated.get("competitor_matrix") or []
+    teaser_comps = []
+    for idx, c in enumerate(full_comps):
+        if not isinstance(c, dict):
+            continue
+        if idx == 0:
+            item = dict(c)
+            item["locked"] = False
+            teaser_comps.append(item)
+        else:
+            teaser_comps.append(
+                {
+                    "locked": True,
+                    "competitor_rank": idx + 1,
+                    "competitor_name": c.get("competitor_name") or f"Competitor #{idx + 1}",
+                    "competitor_domain": c.get("competitor_domain") or "",
+                    "pricing_model_and_cost": "Locked — Unlock to view verified tiers & source link",
+                    "verification_status": c.get("verification_status", "unverified"),
+                    "pricing_source": "",
+                    "check_date": c.get("check_date") or gated.get("check_date", ""),
+                    "core_product_strength": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to reveal full product breakdown.",
+                    "exploitable_product_gap": "Unlock to expose verified competitive blind spots and buyer friction.",
+                    "sales_displacement_wedge": "Unlock to reveal displacement talk tracks and trap-setting questions.",
+                }
+            )
+    gated["competitor_matrix"] = teaser_comps
+
+    p_strat = gated.get("pricing_and_packaging_strategy")
+    if isinstance(p_strat, dict):
+        p_strat["market_pricing_benchmark_locked"] = True
+        p_strat["market_pricing_benchmark"] = (
+            "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to view the full category pricing benchmark."
+        )
+
+    full_leads = gated.get("switch_leads") or []
+    teaser_leads = []
+    for idx, lead in enumerate(full_leads[:15]):
+        if not isinstance(lead, dict):
+            continue
+        if idx < 2:
+            item = dict(lead)
+            item["locked"] = False
+            teaser_leads.append(item)
+        else:
+            teaser_leads.append(
+                {
+                    "id": lead.get("id") or f"sl_{idx + 1}",
+                    "locked": True,
+                    "competitor_targeted": lead.get("competitor_targeted") or "",
+                    "intent_type": lead.get("intent_type") or "Switch Intent",
+                    "source_platform": lead.get("source_platform") or "Public Thread",
+                    "published_date": lead.get("published_date") or "",
+                    "provenance_status": lead.get("provenance_status") or "observed",
+                    "thread_title": f"Live {lead.get('intent_type', 'switch-intent')} thread mentioning {lead.get('competitor_targeted', 'rival')}",
+                    "source_url": "",
+                    "pain_snippet": "Unlock to inspect this buyer's exact public pain quote and source thread URL.",
+                    "outreach_reply": "Unlock to view the tailored non-spammy outreach reply.",
+                    "reply_provenance": lead.get("reply_provenance") or "ai_draft",
+                }
+            )
+    gated["switch_leads"] = teaser_leads
+
+    full_prospects = gated.get("customer_prospects") or []
+    teaser_prospects = []
+    for idx, p in enumerate(full_prospects):
+        if not isinstance(p, dict):
+            continue
+        if idx == 0:
+            item = dict(p)
+            item["locked"] = False
+            teaser_prospects.append(item)
+        else:
+            teaser_prospects.append(
+                {
+                    "locked": True,
+                    "customer_company": p.get("customer_company") or f"Target Account #{idx + 1}",
+                    "customer_domain": p.get("customer_domain") or "",
+                    "decision_maker_role": p.get("decision_maker_role") or "Decision Maker",
+                    "target_email": "locked@unlock-to-reveal",
+                    "dns_status": p.get("dns_status") or "VALID MX/DNS",
+                    "check_date": p.get("check_date") or gated.get("check_date", ""),
+                    "buying_trigger": "Unlock to view verified buying trigger and personalized founder email.",
+                    "email_subject": "Locked outbound subject",
+                    "email_body": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to access all target buyer emails.",
+                }
+            )
+    gated["customer_prospects"] = teaser_prospects
+
+    full_plays = gated.get("growth_playbooks") or []
+    gated["growth_playbooks"] = [
+        {
+            "locked": True,
+            "growth_channel": pl.get("growth_channel", "Growth Channel") if isinstance(pl, dict) else "Growth Channel",
+            "tactical_action": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to reveal this tactical growth playbook.",
+            "expected_roi": "Locked",
+        }
+        for pl in full_plays
+    ]
+    gated["red_team_cso_verdict_locked"] = True
+    gated["red_team_cso_verdict"] = (
+        "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to read the Red-Team Chief Strategy Officer verdict."
+    )
+
+    gated["teaser_summary"] = {
+        "visible_competitors": min(1, len(full_comps)),
+        "total_competitors": len(full_comps),
+        "visible_pricing_gaps": 1,
+        "visible_switch_leads": min(2, len(full_leads)),
+        "total_switch_leads": len(full_leads),
+        "max_switch_leads": 15,
+    }
+    return gated
+
+
+def format_unlocked_payload(full_data: dict, scan_id: str, plan: str) -> dict:
+    out = copy.deepcopy(full_data)
+    out["unlocked"] = True
+    out["plan"] = plan or "Founder Pass"
+    out["scan_id"] = scan_id
+    out["battlecard_url"] = f"/battlecard/{scan_id}"
+    for key in ("competitor_matrix", "switch_leads", "customer_prospects", "growth_playbooks"):
+        items = out.get(key)
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, dict):
+                    item["locked"] = False
+    p_strat = out.get("pricing_and_packaging_strategy")
+    if isinstance(p_strat, dict):
+        p_strat["market_pricing_benchmark_locked"] = False
+    out["red_team_cso_verdict_locked"] = False
+    out["teaser_summary"] = {
+        "visible_competitors": len(out.get("competitor_matrix") or []),
+        "total_competitors": len(out.get("competitor_matrix") or []),
+        "visible_pricing_gaps": 1,
+        "visible_switch_leads": len(out.get("switch_leads") or []),
+        "total_switch_leads": len(out.get("switch_leads") or []),
+        "max_switch_leads": 15,
+    }
+    return out
+
+
 class StarIntelHandler(BaseHTTPRequestHandler):
+    def _send_security_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("X-Frame-Options", "DENY")
+
+    def _is_https_request(self) -> bool:
+        proto = (self.headers.get("X-Forwarded-Proto") or "").lower().strip()
+        return proto == "https"
+
+    def _get_cookie_value(self, name: str) -> str:
+        raw_cookie = self.headers.get("Cookie", "")
+        if not raw_cookie:
+            return ""
+        jar = SimpleCookie()
+        try:
+            jar.load(raw_cookie)
+            if name in jar:
+                return jar[name].value.strip()
+        except Exception:
+            pass
+        return ""
+
+    def _extract_license_key(self, qs: dict | None = None, body: dict | None = None) -> str:
+        if isinstance(body, dict):
+            k = str(body.get("license_key") or body.get("key") or "").strip()
+            if k:
+                return k
+        if isinstance(qs, dict):
+            k = (qs.get("license_key", [""])[0] or qs.get("key", [""])[0]).strip()
+            if k:
+                return k
+        hdr = (self.headers.get("X-License-Key") or "").strip()
+        if hdr:
+            return hdr
+        return self._get_cookie_value("star_intel_license")
+
+    def _check_admin_auth(
+        self, qs: dict | None = None, body: dict | None = None
+    ) -> tuple[bool, int, str, str]:
+        """
+        Enforces a strong env-configured ADMIN_PASSWORD / ADMIN_TOKEN / ADMIN_KEY (>= 12 chars).
+        Never falls back to a hardcoded default; fails closed with 503 if unconfigured.
+        Returns (authorized, status_code, error_message, provided_token).
+        """
+        secret = get_admin_secret()
+        if not secret or len(secret) < MIN_ADMIN_SECRET_LEN:
+            return (
+                False,
+                503,
+                f"Admin interface disabled: configure a strong ADMIN_PASSWORD (>= {MIN_ADMIN_SECRET_LEN} chars) in environment variables.",
+                "",
+            )
+
+        provided = ""
+        auth_hdr = (self.headers.get("Authorization") or "").strip()
+        if auth_hdr.lower().startswith("bearer "):
+            provided = auth_hdr[7:].strip()
+        if not provided:
+            provided = (self.headers.get("X-Admin-Token") or "").strip()
+        if not provided and isinstance(body, dict):
+            provided = str(
+                body.get("password") or body.get("token") or body.get("key") or ""
+            ).strip()
+        if not provided and isinstance(qs, dict):
+            provided = (
+                qs.get("password", [""])[0]
+                or qs.get("token", [""])[0]
+                or qs.get("key", [""])[0]
+            ).strip()
+
+        if not provided or not hmac.compare_digest(provided, secret):
+            return False, 403, "Forbidden: Invalid or missing admin credentials.", ""
+
+        return True, 200, "", provided
+
+    def _read_json_body(self) -> dict:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 100_000:
+            return {}
+        raw = self.rfile.read(length).decode("utf-8", errors="ignore")
+        ctype = (self.headers.get("Content-Type") or "").lower()
+        if "application/x-www-form-urlencoded" in ctype:
+            parsed = urllib.parse.parse_qs(raw)
+            return {k: v[0] for k, v in parsed.items() if v}
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _render_ui_template(self) -> bytes:
+        with open(TEMPLATE_PATH, "r", encoding="utf-8") as tf:
+            tpl = tf.read()
+
+        onetime_url = get_checkout_onetime_url()
+        monthly_url = get_checkout_monthly_url()
+        contact_email = get_contact_email()
+
+        onetime_href = onetime_url or _build_fallback_mailto("Founder Pass ($19 one-time)")
+        monthly_href = monthly_url or _build_fallback_mailto("Growth Radar ($29/mo)")
+        onetime_target = ' target="_blank" rel="noopener"' if onetime_url else ""
+        monthly_target = ' target="_blank" rel="noopener"' if monthly_url else ""
+        onetime_label = "Buy Founder Pass ($19) →" if onetime_url else "✉️ Request Founder Pass ($19) →"
+        monthly_label = "Start Growth Radar ($29/mo) →" if monthly_url else "✉️ Request Growth Radar ($29/mo) →"
+        onetime_footer_label = "Founder Pass ($19) →" if onetime_url else "✉️ Request Founder Pass ($19) →"
+        monthly_footer_label = "Growth Radar ($29/mo) →" if monthly_url else "✉️ Request Growth Radar ($29/mo) →"
+
+        checkout_cfg = {
+            "onetimeUrl": onetime_url,
+            "monthlyUrl": monthly_url,
+            "onetimeConfigured": bool(onetime_url),
+            "monthlyConfigured": bool(monthly_url),
+            "contactEmail": contact_email,
+        }
+
+        replacements = {
+            "{{CHECKOUT_ONETIME_HREF}}": html.escape(onetime_href, quote=True),
+            "{{CHECKOUT_MONTHLY_HREF}}": html.escape(monthly_href, quote=True),
+            "{{CHECKOUT_ONETIME_TARGET}}": onetime_target,
+            "{{CHECKOUT_MONTHLY_TARGET}}": monthly_target,
+            "{{CHECKOUT_ONETIME_LABEL}}": html.escape(onetime_label),
+            "{{CHECKOUT_MONTHLY_LABEL}}": html.escape(monthly_label),
+            "{{CHECKOUT_ONETIME_FOOTER_LABEL}}": html.escape(onetime_footer_label),
+            "{{CHECKOUT_MONTHLY_FOOTER_LABEL}}": html.escape(monthly_footer_label),
+            "__CHECKOUT_CONFIG_JSON__": json.dumps(checkout_cfg),
+        }
+        for k, v in replacements.items():
+            tpl = tpl.replace(k, v)
+        return tpl.encode("utf-8")
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if parsed.path == "/api/unlock":
+            body = self._read_json_body()
+            self._handle_unlock(qs=qs, body=body)
+            return
+
+        if parsed.path == "/admin/keys":
+            body = self._read_json_body()
+            ok, st_code, err_msg, auth_tok = self._check_admin_auth(qs=qs, body=body)
+            if not ok:
+                self.send_json({"error": err_msg}, st_code)
+                return
+            plan = str(body.get("plan") or "Founder Pass").strip()
+            owner_email = str(body.get("email") or "").strip()
+            custom_key = str(body.get("custom_key") or "").strip()
+            new_key = create_license_key(plan=plan, owner_email=owner_email, custom_key=custom_key)
+            if "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or "").lower():
+                self.send_response(303)
+                self.send_header(
+                    "Location",
+                    f"/admin?token={urllib.parse.quote(auth_tok)}&created={urllib.parse.quote(new_key)}",
+                )
+                self.end_headers()
+                return
+            self.send_json({"ok": True, "license_key": new_key, "plan": plan}, 200)
+            return
+
+        self.send_json({"error": "Not Found"}, 404)
+
+    def _handle_unlock(self, qs: dict, body: dict | None = None):
+        body = body or {}
+        check_only = str(body.get("check") or qs.get("check", [""])[0]).strip().lower() in ("1", "true", "yes")
+        license_key = self._extract_license_key(qs=qs, body=body)
+        email = str(body.get("email") or qs.get("email", [""])[0] or "").strip().lower()
+        scan_id = str(body.get("scan_id") or qs.get("scan_id", [""])[0] or "").strip()
+        ip_addr = self.headers.get("X-Forwarded-For", self.client_address[0])
+
+        if not license_key:
+            if check_only:
+                self.send_json({"ok": True, "unlocked": False, "plan": "Free Teaser"}, 200)
+                return
+            self.send_json({"ok": False, "unlocked": False, "error": "Please enter a license key."}, 400)
+            return
+
+        lic = verify_license_key(license_key, email=email, activate=not check_only)
+        if not lic:
+            status = 200 if check_only else 403
+            self.send_json(
+                {
+                    "ok": False,
+                    "unlocked": False,
+                    "error": "Invalid, revoked, or exhausted license key. Check your checkout receipt or contact support.",
+                },
+                status,
+            )
+            return
+
+        if not check_only:
+            log_scan_event(
+                scan_id or "license-unlock",
+                email or lic.get("owner_email") or "license",
+                f"UNLOCK_{lic['plan']}",
+                ip_addr,
+            )
+
+        payload = {
+            "ok": True,
+            "unlocked": True,
+            "plan": lic["plan"],
+            "license_key": lic["license_key"],
+            "source": lic.get("source", "local"),
+        }
+        if scan_id:
+            saved = get_scan_record(scan_id)
+            if saved:
+                payload["scan"] = format_unlocked_payload(saved, scan_id, lic["plan"])
+
+        secure_attr = "; Secure" if self._is_https_request() else ""
+        extra_headers = [
+            (
+                "Set-Cookie",
+                f"star_intel_license={urllib.parse.quote(lic['license_key'])}; Path=/; Max-Age=2592000; SameSite=Lax; HttpOnly{secure_attr}",
+            )
+        ]
+        self.send_json(payload, 200, extra_headers=extra_headers)
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path in ("/", "/index.html", "/healthz"):
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if parsed.path in ("/", "/index.html"):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self._send_security_headers()
             self.end_headers()
-            with open(TEMPLATE_PATH, "rb") as tf:
-                self.wfile.write(tf.read())
+            self.wfile.write(self._render_ui_template())
+            return
+
+        if parsed.path in ("/healthz", "/health"):
+            self.send_json({"ok": True, "service": "star-intel"}, 200)
+            return
+
+        if parsed.path == "/api/unlock":
+            self._handle_unlock(qs=qs)
+            return
+
+        if parsed.path.startswith("/api/scan/"):
+            scan_id = parsed.path[len("/api/scan/"):].strip().strip("/")
+            saved = get_scan_record(scan_id)
+            if not saved:
+                self.send_json({"error": "Scan not found."}, 404)
+                return
+            lic = verify_license_key(self._extract_license_key(qs=qs), activate=False)
+            if lic:
+                self.send_json(format_unlocked_payload(saved, scan_id, lic["plan"]), 200)
+            else:
+                self.send_json(apply_teaser_gate(saved, scan_id), 200)
+            return
+
+        if parsed.path.startswith("/battlecard/"):
+            scan_id = parsed.path[len("/battlecard/"):].strip().strip("/")
+            saved = get_scan_record(scan_id)
+            if not saved:
+                self.send_response(404)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self._send_security_headers()
+                self.end_headers()
+                self.wfile.write(
+                    b"<!DOCTYPE html><html><body style='font-family:system-ui;padding:40px;text-align:center;'>"
+                    b"<h2>Battlecard Not Found</h2><p>This scan ID does not exist or has expired.</p>"
+                    b"<a href='/'>Return to Star Intel Studio</a></body></html>"
+                )
+                return
+
+            lic = verify_license_key(self._extract_license_key(qs=qs), activate=False)
+            if not lic:
+                locked_html = render_battlecard_locked_html(
+                    saved,
+                    scan_id=scan_id,
+                    onetime_url=get_checkout_onetime_url(),
+                    monthly_url=get_checkout_monthly_url(),
+                    contact_email=get_contact_email(),
+                )
+                self.send_response(403)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                self._send_security_headers()
+                self.end_headers()
+                self.wfile.write(locked_html.encode("utf-8"))
+                return
+
+            bc_html = render_battlecard_html(saved, scan_id=scan_id, plan_name=lic["plan"])
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self._send_security_headers()
+            self.end_headers()
+            self.wfile.write(bc_html.encode("utf-8"))
             return
 
         if parsed.path in ("/api/auth", "/api/signup"):
-            qs = urllib.parse.parse_qs(parsed.query)
             mode = qs.get("mode", ["signup"])[0].strip().lower()
             email = qs.get("email", [""])[0].strip().lower()
             password = qs.get("password", [""])[0]
@@ -139,7 +1029,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             ensure_telemetry_tables()
             now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
             pw_hashed = hash_pw(password)
-            conn = sqlite3.connect(DB_FILE)
+            conn = _connect_db()
             c = conn.cursor()
             existing = c.execute(
                 "SELECT email, password_hash, startup_domain FROM founder_users WHERE email = ?",
@@ -176,12 +1066,12 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                     )
                     return
                 c.execute(
-                    '''INSERT INTO founder_users (email, password_hash, startup_domain, created_at, last_active)
+                    """INSERT INTO founder_users (email, password_hash, startup_domain, created_at, last_active)
                        VALUES (?, ?, ?, ?, ?)
                        ON CONFLICT(email) DO UPDATE SET
                        password_hash=excluded.password_hash,
                        startup_domain=excluded.startup_domain,
-                       last_active=excluded.last_active''',
+                       last_active=excluded.last_active""",
                     (email, pw_hashed, domain, now, now),
                 )
                 conn.commit()
@@ -191,14 +1081,17 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 return
 
         if parsed.path == "/admin":
-            qs = urllib.parse.parse_qs(parsed.query)
-            if qs.get("key", [""])[0] != ADMIN_KEY:
-                self.send_response(403)
+            ok, st_code, err_msg, auth_tok = self._check_admin_auth(qs=qs)
+            if not ok:
+                self.send_response(st_code)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self._send_security_headers()
                 self.end_headers()
-                self.wfile.write(b"Forbidden: Invalid Admin Key")
+                self.wfile.write(err_msg.encode("utf-8"))
                 return
+
             ensure_telemetry_tables()
-            conn = sqlite3.connect(DB_FILE)
+            conn = _connect_db()
             c = conn.cursor()
             users = c.execute(
                 "SELECT email, startup_domain, plan, created_at, last_active FROM founder_users ORDER BY id DESC LIMIT 100"
@@ -206,53 +1099,95 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             scans = c.execute(
                 "SELECT domain, user_email, mode, ip_addr, created_at FROM scan_logs ORDER BY id DESC LIMIT 150"
             ).fetchall()
+            keys = c.execute(
+                "SELECT license_key, plan, status, owner_email, activations, max_activations, source, created_at FROM license_keys ORDER BY created_at DESC LIMIT 100"
+            ).fetchall()
             conn.close()
+
+            created_banner = ""
+            if qs.get("created", [""])[0]:
+                created_banner = (
+                    f"<div style='background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;padding:12px 16px;"
+                    f"border-radius:10px;margin-bottom:20px;font-family:monospace;'>"
+                    f"✓ Created License Key: <strong>{html.escape(qs['created'][0])}</strong>"
+                    f"<br><small>Tip: Also add this key to Render's STAR_INTEL_LICENSE_KEYS env var so it persists across redeploys.</small></div>"
+                )
 
             u_rows = (
                 "".join(
                     [
-                        f"<tr><td><strong>{u[0]}</strong></td><td>{u[1]}</td><td>{u[2]}</td><td>{u[3]}</td><td>{u[4]}</td>"
-                        f"<td><a target='_blank' href='https://mail.google.com/mail/?view=cm&fs=1&to={urllib.parse.quote(u[0])}&su={urllib.parse.quote('Your Star Intel teardown for ' + u[1])}' style='color:#059669;font-weight:700;'>✉️ Email Founder ↗</a></td></tr>"
+                        f"<tr><td><strong>{html.escape(str(u[0]))}</strong></td><td>{html.escape(str(u[1]))}</td><td>{html.escape(str(u[2]))}</td><td>{html.escape(str(u[3]))}</td><td>{html.escape(str(u[4]))}</td>"
+                        f"<td><a target='_blank' rel='noopener' href='https://mail.google.com/mail/?view=cm&fs=1&to={urllib.parse.quote(str(u[0]))}&su={urllib.parse.quote('Your Star Intel teardown for ' + str(u[1]))}' style='color:#059669;font-weight:700;'>✉️ Email Founder ↗</a></td></tr>"
                         for u in users
                     ]
                 )
                 or "<tr><td colspan='6'>No registered emails yet — share your link on X!</td></tr>"
             )
 
+            k_rows = (
+                "".join(
+                    [
+                        f"<tr><td><code><strong>{html.escape(str(k[0]))}</strong></code></td><td>{html.escape(str(k[1]))}</td><td>{html.escape(str(k[2]))}</td><td>{html.escape(str(k[3] or '-'))}</td><td>{k[4]}/{k[5]}</td><td>{html.escape(str(k[6]))}</td><td>{html.escape(str(k[7]))}</td></tr>"
+                        for k in keys
+                    ]
+                )
+                or "<tr><td colspan='7'>No license keys minted yet.</td></tr>"
+            )
+
             s_rows = (
                 "".join(
                     [
-                        f"<tr><td><strong>{s[0]}</strong></td><td>{s[1]}</td><td>{s[2]}</td><td>{s[3]}</td><td>{s[4]}</td></tr>"
+                        f"<tr><td><strong>{html.escape(str(s[0]))}</strong></td><td>{html.escape(str(s[1]))}</td><td>{html.escape(str(s[2]))}</td><td>{html.escape(str(s[3]))}</td><td>{html.escape(str(s[4]))}</td></tr>"
                         for s in scans
                     ]
                 )
                 or "<tr><td colspan='5'>No scans recorded yet.</td></tr>"
             )
 
-            admin_html = f'''<!DOCTYPE html><html><head><meta charset="utf-8"><title>Star Intel Founder CRM & Telemetry</title>
-            <style>body{{font-family:system-ui,sans-serif;background:#F8F9FA;color:#111827;padding:30px;max-width:1100px;margin:0 auto;}}
+            admin_html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Star Intel Founder CRM &amp; Telemetry</title>
+            <style>body{{font-family:system-ui,sans-serif;background:#F8F9FA;color:#111827;padding:30px;max-width:1150px;margin:0 auto;}}
             table{{width:100%;border-collapse:collapse;background:#fff;border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;margin-bottom:30px;}}
             th{{background:#F3F4F6;text-align:left;padding:12px;font-size:12px;text-transform:uppercase;color:#4B5563;}}
-            td{{padding:12px;border-bottom:1px solid #E5E7EB;font-size:13.5px;}}</style></head><body>
-            <h1>🛰️ Star Intel — Founder Signups & Live Scan Telemetry</h1>
-            <h3>1. Registered Founder Leads ({len(users)})</h3>
+            td{{padding:12px;border-bottom:1px solid #E5E7EB;font-size:13.5px;}}
+            .mint-form{{display:flex;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid #E5E7EB;padding:16px;border-radius:10px;margin-bottom:24px;}}
+            .mint-form input,.mint-form select{{padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px;}}
+            .mint-form button{{background:#059669;color:#fff;border:none;padding:9px 16px;border-radius:6px;font-weight:700;cursor:pointer;}}</style></head><body>
+            <h1>🛰️ Star Intel — Founder Signups, License Keys &amp; Telemetry</h1>
+            {created_banner}
+            <h3>0. Mint New License Key</h3>
+            <form class="mint-form" method="POST" action="/admin/keys">
+              <input type="hidden" name="token" value="{html.escape(auth_tok, quote=True)}" />
+              <select name="plan">
+                <option value="Founder Pass">Founder Pass ($19 one-time)</option>
+                <option value="Growth Radar">Growth Radar ($29/mo)</option>
+              </select>
+              <input type="email" name="email" placeholder="Buyer email (optional)" />
+              <input type="text" name="custom_key" placeholder="Custom key (blank = auto)" />
+              <button type="submit">+ Generate License Key</button>
+            </form>
+            <h3>1. License Keys ({len(keys)})</h3>
+            <table><thead><tr><th>License Key</th><th>Plan</th><th>Status</th><th>Owner Email</th><th>Activations</th><th>Source</th><th>Created</th></tr></thead><tbody>{k_rows}</tbody></table>
+            <h3>2. Registered Founder Leads ({len(users)})</h3>
             <table><thead><tr><th>Founder Email</th><th>Startup Domain</th><th>Tier</th><th>First Seen</th><th>Last Active</th><th>1-Click Follow-Up</th></tr></thead><tbody>{u_rows}</tbody></table>
-            <h3>2. Live Domain Scans ({len(scans)})</h3>
+            <h3>3. Live Domain Scans ({len(scans)})</h3>
             <table><thead><tr><th>Scanned Domain</th><th>User Email</th><th>Mode</th><th>Visitor IP</th><th>Timestamp</th></tr></thead><tbody>{s_rows}</tbody></table>
-            </body></html>'''
+            </body></html>"""
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self._send_security_headers()
             self.end_headers()
             self.wfile.write(admin_html.encode("utf-8"))
             return
 
         if parsed.path == "/api/analyze":
-            qs = urllib.parse.parse_qs(parsed.query)
             raw_url = qs.get("url", [""])[0].strip()
             custom_desc = qs.get("desc", [""])[0].strip()
             custom_icp = qs.get("icp", [""])[0].strip()
             user_email = qs.get("email", [""])[0].strip()
             ip_addr = self.headers.get("X-Forwarded-For", self.client_address[0])
+            req_license = self._extract_license_key(qs=qs)
+            lic = verify_license_key(req_license, email=user_email, activate=False)
 
             if not raw_url and not custom_desc:
                 self.send_json({"error": "Please provide a URL or product description"}, 400)
@@ -260,6 +1195,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
 
             try:
                 init_db()
+                ensure_telemetry_tables()
                 clean_url = (
                     raw_url.replace("https://", "").replace("http://", "").split("/")[0]
                     or "StealthStartup"
@@ -267,10 +1203,35 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 check_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
                 cache_key = f"{clean_url}|{custom_desc}|{custom_icp}".lower()
+                scan_id = make_scan_id(cache_key, check_date)
                 cached = get_cached_analysis(cache_key)
                 if cached and not qs.get("nocache"):
+                    if not isinstance(cached.get("switch_leads"), list):
+                        sw_res = find_switch_intent_leads(
+                            target_domain=clean_url,
+                            competitors=cached.get("competitor_matrix") or [],
+                            startup_name=str(cached.get("startup_name") or clean_url),
+                            product_summary=str(cached.get("core_product_summary") or custom_desc),
+                            scan_date=check_date,
+                            db_file=get_db_file(),
+                            max_leads=15,
+                            use_cache=True,
+                        )
+                        cached["switch_leads"] = sw_res["leads"]
+                        cached["switch_leads_meta"] = {
+                            "cached": sw_res["cached"],
+                            "observed_count": sw_res["observed_count"],
+                            "scan_date": sw_res["scan_date"],
+                        }
+                        set_cached_analysis(cache_key, cached)
+                    save_scan_record(scan_id, cached, user_email=user_email)
                     log_scan_event(clean_url, user_email, "CACHED_INSTANT_RECON", ip_addr)
-                    self.send_json(cached, 200)
+                    out = (
+                        format_unlocked_payload(cached, scan_id, lic["plan"])
+                        if lic
+                        else apply_teaser_gate(cached, scan_id)
+                    )
+                    self.send_json(out, 200)
                     return
 
                 with ThreadPoolExecutor(max_workers=4) as ex:
@@ -308,12 +1269,12 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                             for tok in ["$", "€", "£", "/mo", "/month", "free tier", "enterprise"]
                         )
 
-                sys_p = f'''You are Star Intel's Autonomous Competitive Intelligence & Customer Hunter Engine.
+                sys_p = f"""You are Star Intel's Autonomous Competitive Intelligence & Customer Hunter Engine.
 Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSON with these exact keys:
 1. "startup_name": Clean name of {clean_url}
 2. "core_product_summary": 1-sentence summary of what they build and who their ideal B2B customer is.
 3. "pricing_and_packaging_strategy": object with keys:
-   - "current_or_inferred_model": Pricing tiers if directly observed in context, or clearly labeled inferred positioning if not fetched.
+   - "current_or_inferred_model": Pricing tiers if directly observed in context, or clearly labeled "[Unverified / Inferred] ..." if not fetched.
    - "pricing_verification_status": MUST be "observed" if explicit price numbers appear in the scraped signal, or "unverified (inferred)" if the pricing page could not be fetched or hides pricing.
    - "pricing_source": MUST always be the exact attempted or source URL starting with https:// (e.g. "https://{clean_url}/pricing").
    - "market_pricing_benchmark": Market average price in this category.
@@ -336,7 +1297,7 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
    - "email_subject": Specific 5-word subject line (NO generic fluff)
    - "email_body": Under 95 words, written FROM {clean_url} TO this customer. NEVER say 'I hope this email finds you well' and NEVER use bullet-point feature dumps. Use a 3-paragraph First-Customer structure anchored to the buying_trigger.
 6. "growth_playbooks": list of 3 objects with keys "growth_channel", "tactical_action", "expected_roi".
-7. "red_team_cso_verdict": Brutally honest critique of the #1 threat to {clean_url}.'''
+7. "red_team_cso_verdict": Brutally honest critique of the #1 threat to {clean_url}."""
 
                 user_p = f"CHECK_DATE: {check_date}\nPRICING_SIGNAL_DETECTED: {pricing_page_fetched}\nSTARTUP ({clean_url}):\n{startup_home[:2800]}\n\nPRICING:\n{startup_pricing[:2200]}\n\nMARKET & CUSTOMERS:\n{market_search[:2800]}"
                 try:
@@ -355,30 +1316,7 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
                 if not isinstance(data.get("growth_playbooks"), list):
                     data["growth_playbooks"] = []
 
-                for c in data.get("competitor_matrix", []):
-                    c["check_date"] = check_date
-                    if not c.get("verification_status"):
-                        c["verification_status"] = (
-                            "observed" if "$" in str(c.get("pricing_model_and_cost", "")) else "unverified"
-                        )
-                    dom = (
-                        str(c.get("competitor_domain", "competitor.com"))
-                        .replace("https://", "")
-                        .replace("http://", "")
-                        .split("/")[0]
-                        .strip()
-                    )
-                    raw_src = str(c.get("pricing_source", "")).strip()
-                    if not raw_src.startswith("http"):
-                        c["pricing_source"] = f"https://{dom}/pricing"
-                    else:
-                        c["pricing_source"] = raw_src.split(" ")[0].strip()
-
-                p_strat = data.get("pricing_and_packaging_strategy", {})
-                if isinstance(p_strat, dict):
-                    raw_psrc = str(p_strat.get("pricing_source", "")).strip()
-                    if not raw_psrc.startswith("http"):
-                        p_strat["pricing_source"] = f"https://{clean_url}/pricing"
+                enforce_provenance_labels(data, clean_url, check_date)
 
                 prospects = data.get("customer_prospects")
                 if not isinstance(prospects, list):
@@ -390,9 +1328,26 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
                         continue
                     p["check_date"] = check_date
                     p["dns_status"] = "VALID MX/DNS"
-                    p_dom = str(p.get("customer_domain", "")).replace("https://", "").replace("http://", "").split("/")[0].strip()
+                    p_dom = (
+                        str(p.get("customer_domain", ""))
+                        .replace("https://", "")
+                        .replace("http://", "")
+                        .split("/")[0]
+                        .strip()
+                    )
                     if not p.get("target_email") or "@" not in str(p.get("target_email", "")):
-                        p["target_email"] = f"founders@{p_dom}" if p_dom else "founders@company.com" 
+                        p["target_email"] = f"founders@{p_dom}" if p_dom else "founders@company.com"
+
+                sw_res = find_switch_intent_leads(
+                    target_domain=clean_url,
+                    competitors=data.get("competitor_matrix") or [],
+                    startup_name=str(data.get("startup_name") or clean_url),
+                    product_summary=str(data.get("core_product_summary") or custom_desc),
+                    scan_date=check_date,
+                    db_file=get_db_file(),
+                    max_leads=15,
+                    use_cache=not bool(qs.get("nocache")),
+                )
 
                 log_scan_event(clean_url, user_email, mode_used, ip_addr)
                 data["domain"] = clean_url
@@ -400,8 +1355,23 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
                 data["mode_used"] = mode_used
                 data["dns_live"] = contact_info["dns_live"]
                 data["verified_emails"] = contact_info["emails"]
+                data["switch_leads"] = sw_res["leads"]
+                data["switch_leads_meta"] = {
+                    "cached": sw_res["cached"],
+                    "observed_count": sw_res["observed_count"],
+                    "queries_executed": sw_res["queries_executed"],
+                    "scan_date": sw_res["scan_date"],
+                }
+
                 set_cached_analysis(cache_key, data)
-                self.send_json(data, 200)
+                save_scan_record(scan_id, data, user_email=user_email)
+
+                out = (
+                    format_unlocked_payload(data, scan_id, lic["plan"])
+                    if lic
+                    else apply_teaser_gate(data, scan_id)
+                )
+                self.send_json(out, 200)
             except Exception as e:
                 self.send_json({"error": str(e)}, 500)
             return
@@ -409,16 +1379,19 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
         self.send_response(404)
         self.end_headers()
 
-    def send_json(self, obj: dict, status: int = 200):
+    def send_json(self, obj: dict, status: int = 200, extra_headers: list | None = None):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self._send_security_headers()
+        for hk, hv in (extra_headers or []):
+            self.send_header(hk, hv)
         self.end_headers()
         self.wfile.write(json.dumps(obj).encode("utf-8"))
 
 
 if __name__ == "__main__":
-    ensure_telemetry_tables()
-    print(f"[+] Star Intel Studio GTM Portal running at: http://localhost:{PORT}")
+    init_app()
+    print(f"[+] Star Intel Studio GTM Portal running at: http://localhost:{PORT} (DB={get_db_file()})")
     server = ThreadingHTTPServer(("0.0.0.0", PORT), StarIntelHandler)
     server.serve_forever()
