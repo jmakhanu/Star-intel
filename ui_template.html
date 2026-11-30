@@ -6,6 +6,7 @@
 <title>Star Intel — Autonomous Competitive Radar &amp; Switch-Intent Lead Finder</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+{{ANALYTICS_SCRIPT}}
 <style>
   :root {
     --bg: #F8F9FA;
@@ -1304,6 +1305,59 @@ function logoutUser() {
   updateNavUserBadge();
 }
 
+var _lastCheckoutTrackTs = 0;
+function trackCheckoutClick(planName, extra) {
+  var now = Date.now();
+  if (now - _lastCheckoutTrackTs < 250) return;
+  _lastCheckoutTrackTs = now;
+  try {
+    var dom = (lastData && lastData.domain) ? lastData.domain : (document.getElementById("urlInput") ? document.getElementById("urlInput").value.trim() : "");
+    var scanId = (lastData && lastData.scan_id) ? lastData.scan_id : "";
+    var refHost = "";
+    if (document.referrer) {
+      try { refHost = new URL(document.referrer).hostname; } catch (e) { refHost = document.referrer; }
+    }
+    var payload = {
+      event_name: "checkout_clicked",
+      plan: planName || "checkout",
+      scan_id: scanId,
+      domain: dom,
+      referrer_host: refHost
+    };
+    if (extra && typeof extra === "object") {
+      for (var k in extra) { payload[k] = extra[k]; }
+    }
+    var bodyStr = JSON.stringify(payload);
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon("/api/event", new Blob([bodyStr], { type: "application/json" }));
+    } else {
+      fetch("/api/event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: bodyStr,
+        keepalive: true
+      });
+    }
+  } catch (err) {}
+}
+
+document.addEventListener("click", function(e) {
+  var target = e.target.closest("a, button");
+  if (!target) return;
+  var id = target.id || "";
+  var href = target.getAttribute("href") || "";
+  if (id === "checkoutOnetimeLink" || id === "footerOnetimeLink") {
+    var plan1 = (href.indexOf("mailto:") === 0) ? "Founder Pass $19 (Direct Request)" : "Founder Pass $19";
+    trackCheckoutClick(plan1);
+  } else if (id === "checkoutMonthlyLink" || id === "footerMonthlyLink") {
+    var plan2 = (href.indexOf("mailto:") === 0) ? "Growth Radar $29/mo (Direct Request)" : "Growth Radar $29/mo";
+    trackCheckoutClick(plan2);
+  } else if (href.indexOf("mailto:") === 0 && (href.indexOf("Founder%20Pass") !== -1 || href.indexOf("Growth%20Radar") !== -1 || href.indexOf("License%20Key") !== -1 || href.indexOf("Receipt") !== -1)) {
+    var planMail = href.indexOf("Growth") !== -1 ? "Growth Radar $29/mo (Direct Request)" : "Founder Pass $19 (Direct Request)";
+    trackCheckoutClick(planMail);
+  }
+});
+
 function openUnlockModal(reason) {
   var dlg = document.getElementById("unlockModal");
   var errBox = document.getElementById("unlockErrorBox");
@@ -1356,7 +1410,8 @@ async function submitLicenseKey() {
       body: JSON.stringify({
         license_key: key,
         email: getSavedEmail(),
-        scan_id: (lastData && lastData.scan_id) ? lastData.scan_id : ""
+        scan_id: (lastData && lastData.scan_id) ? lastData.scan_id : "",
+        referrer: document.referrer || ""
       })
     });
     var res = await resp.json();
@@ -1635,6 +1690,7 @@ async function runAnalysis() {
       "&desc=" + encodeURIComponent(desc) +
       "&icp=" + encodeURIComponent(icp) +
       "&email=" + encodeURIComponent(userEmail) +
+      "&referrer=" + encodeURIComponent(document.referrer || "") +
       (licKey ? ("&license_key=" + encodeURIComponent(licKey)) : "");
     var resp = await fetch("/api/analyze" + qs);
     var data = await resp.json();

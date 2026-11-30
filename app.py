@@ -92,6 +92,69 @@ def _build_fallback_mailto(plan_label: str) -> str:
     return f"mailto:{email}?subject={su}&body={body}"
 
 
+def get_analytics_tag() -> str:
+    """
+    Returns a clean, privacy-friendly analytics script tag when ANALYTICS_SCRIPT_SRC is configured.
+    Supports Plausible, Umami, or custom self-hosted scripts. When unset, returns empty string.
+    """
+    src = os.getenv("ANALYTICS_SCRIPT_SRC", "").strip()
+    if not src or not (_is_valid_http_url(src) or src.startswith("/")):
+        return ""
+    domain = os.getenv("ANALYTICS_DOMAIN", "").strip()
+    dom_attr = f' data-domain="{html.escape(domain, quote=True)}"' if domain else ""
+    return f'<script defer{dom_attr} src="{html.escape(src, quote=True)}"></script>'
+
+
+def extract_referrer_host(headers, client_referrer: str = "") -> str:
+    """
+    Safely extracts only the hostname of the referring URL (e.g. 'twitter.com', 'news.ycombinator.com').
+    Preserves visitor privacy by discarding query parameters, paths, or user identifiers.
+    """
+    raw = (client_referrer or (headers.get("Referer", "") if headers else "")).strip()
+    if not raw:
+        return ""
+    if "://" not in raw:
+        raw = "http://" + raw
+    try:
+        parsed = urllib.parse.urlparse(raw)
+        host = (parsed.netloc or parsed.path).lower().split(":")[0].strip()
+        return host.split("/")[0]
+    except Exception:
+        return ""
+
+
+def log_funnel_event(
+    event_name: str,
+    scan_id: str = "",
+    domain: str = "",
+    referrer_host: str = "",
+    db_file: str | None = None,
+) -> None:
+    """
+    Records a lightweight funnel event into SQLite table funnel_events.
+    Tracks drop-offs across: scan_submitted -> checkout_clicked -> license_unlocked.
+    """
+    try:
+        ensure_telemetry_tables(db_file)
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        conn = _connect_db(db_file)
+        conn.execute(
+            """INSERT INTO funnel_events (event_name, scan_id, domain, referrer_host, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                str(event_name or "").strip(),
+                str(scan_id or "").strip(),
+                str(domain or "").strip(),
+                str(referrer_host or "").strip(),
+                now,
+            ),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print("Funnel event logging warning:", e)
+
+
 def hash_pw(pw: str) -> str:
     return hashlib.sha256((pw or "").encode("utf-8")).hexdigest()
 
@@ -215,6 +278,21 @@ def ensure_telemetry_tables(db_file: str | None = None):
             activated_at TEXT DEFAULT ''
         )"""
     )
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS funnel_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_name TEXT NOT NULL,
+            scan_id TEXT DEFAULT '',
+            domain TEXT DEFAULT '',
+            referrer_host TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+        )"""
+    )
+    try:
+        c.execute("CREATE INDEX IF NOT EXISTS idx_funnel_events_event ON funnel_events(event_name);")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_funnel_events_created ON funnel_events(created_at);")
+    except Exception:
+        pass
     conn.commit()
     conn.close()
 
@@ -868,6 +946,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
         }
 
         replacements = {
+            "{{ANALYTICS_SCRIPT}}": get_analytics_tag(),
             "{{CHECKOUT_ONETIME_HREF}}": html.escape(onetime_href, quote=True),
             "{{CHECKOUT_MONTHLY_HREF}}": html.escape(monthly_href, quote=True),
             "{{CHECKOUT_ONETIME_TARGET}}": onetime_target,
@@ -887,6 +966,25 @@ class StarIntelHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(parsed.query)
+
+        if parsed.path == "/api/event":
+            body = self._read_json_body()
+            event_name = str(body.get("event_name") or body.get("event") or "").strip()
+            if not event_name:
+                self.send_json({"error": "event_name is required"}, 400)
+                return
+            scan_id = str(body.get("scan_id") or "").strip()
+            domain = str(body.get("domain") or "").strip()
+            ref_raw = str(body.get("referrer_host") or body.get("referrer") or qs.get("referrer", [""])[0])
+            ref_host = extract_referrer_host(self.headers, ref_raw)
+            log_funnel_event(
+                event_name=event_name,
+                scan_id=scan_id,
+                domain=domain,
+                referrer_host=ref_host,
+            )
+            self.send_json({"ok": True, "event": event_name}, 200)
+            return
 
         if parsed.path == "/api/unlock":
             body = self._read_json_body()
@@ -953,6 +1051,21 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 email or lic.get("owner_email") or "license",
                 f"UNLOCK_{lic['plan']}",
                 ip_addr,
+            )
+            domain_val = str(body.get("domain") or qs.get("domain", [""])[0] or "").strip()
+            if not domain_val and scan_id:
+                s_rec = get_scan_record(scan_id)
+                if s_rec:
+                    domain_val = str(s_rec.get("domain") or "")
+            if not domain_val and email and "@" in email:
+                domain_val = email.split("@")[1]
+            ref_raw = str(body.get("referrer") or body.get("referrer_host") or qs.get("referrer", [""])[0])
+            ref_host = extract_referrer_host(self.headers, ref_raw)
+            log_funnel_event(
+                event_name="license_unlocked",
+                scan_id=scan_id,
+                domain=domain_val,
+                referrer_host=ref_host,
             )
 
         payload = {
@@ -1138,7 +1251,81 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             keys = c.execute(
                 "SELECT license_key, plan, status, owner_email, activations, max_activations, source, created_at FROM license_keys ORDER BY created_at DESC LIMIT 100"
             ).fetchall()
+
+            total_saved_scans = c.execute("SELECT COUNT(*) FROM saved_scans").fetchone()[0]
+            total_keys_count, total_activations = c.execute(
+                "SELECT COUNT(*), COALESCE(SUM(activations), 0) FROM license_keys"
+            ).fetchone()
+            funnel_counts_rows = c.execute(
+                "SELECT event_name, COUNT(*) FROM funnel_events GROUP BY event_name"
+            ).fetchall()
+            funnel_counts = {r[0]: r[1] for r in funnel_counts_rows}
+            scan_sub_count = funnel_counts.get("scan_submitted", 0)
+            checkout_count = funnel_counts.get("checkout_clicked", 0)
+            unlock_count = funnel_counts.get("license_unlocked", 0)
+
+            top_referrers = c.execute(
+                """SELECT referrer_host, COUNT(*) as cnt
+                   FROM funnel_events
+                   WHERE referrer_host != ''
+                   GROUP BY referrer_host
+                   ORDER BY cnt DESC LIMIT 10"""
+            ).fetchall()
+            recent_funnel_events = c.execute(
+                """SELECT event_name, scan_id, domain, referrer_host, created_at
+                   FROM funnel_events
+                   ORDER BY id DESC LIMIT 25"""
+            ).fetchall()
             conn.close()
+
+            scan_to_checkout_cr = (
+                f"{(checkout_count / scan_sub_count * 100):.1f}%"
+                if scan_sub_count > 0
+                else "—"
+            )
+            checkout_to_unlock_cr = (
+                f"{(unlock_count / checkout_count * 100):.1f}%"
+                if checkout_count > 0
+                else "—"
+            )
+            overall_cr = (
+                f"{(unlock_count / scan_sub_count * 100):.1f}%"
+                if scan_sub_count > 0
+                else "—"
+            )
+
+            ref_pills_html = (
+                "".join(
+                    [
+                        f"<span class='ref-pill'>{html.escape(str(r[0]))} <strong>({r[1]})</strong></span>"
+                        for r in top_referrers
+                    ]
+                )
+                or "<span style='color:#6B7280;font-size:12px;'>No external referrers recorded yet (direct traffic).</span>"
+            )
+
+            f_rows_list = []
+            for ev in recent_funnel_events:
+                ev_name = str(ev[0])
+                if ev_name == "license_unlocked":
+                    badge_style = "background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;"
+                elif ev_name == "checkout_clicked":
+                    badge_style = "background:#FFFBEB;color:#B45309;border:1px solid #FDE68A;"
+                else:
+                    badge_style = "background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;"
+                f_rows_list.append(
+                    f"<tr>"
+                    f"<td><span style='padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;{badge_style}'>{html.escape(ev_name)}</span></td>"
+                    f"<td><code>{html.escape(str(ev[1] or '-'))}</code></td>"
+                    f"<td><strong>{html.escape(str(ev[2] or '-'))}</strong></td>"
+                    f"<td>{html.escape(str(ev[3] or 'direct'))}</td>"
+                    f"<td style='color:#6B7280;font-size:12px;'>{html.escape(str(ev[4]))}</td>"
+                    f"</tr>"
+                )
+            funnel_rows = (
+                "".join(f_rows_list)
+                or "<tr><td colspan='5'>No funnel events recorded yet.</td></tr>"
+            )
 
             created_banner = ""
             created_key = qs.get("created", [""])[0].strip()
@@ -1246,9 +1433,60 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             .mint-form button,.send-btn{{background:#059669;color:#fff;border:none;padding:9px 14px;border-radius:6px;font-weight:700;cursor:pointer;text-decoration:none;font-size:12.5px;display:inline-flex;align-items:center;}}
             .copy-btn{{background:#fff;color:#111827;border:1px solid #D1D5DB;padding:8px 12px;border-radius:6px;font-weight:700;cursor:pointer;font-size:12.5px;display:inline-flex;align-items:center;}}
             .copy-btn-sm{{background:#F3F4F6;color:#111827;border:1px solid #D1D5DB;padding:4px 8px;border-radius:5px;font-weight:600;cursor:pointer;font-size:11.5px;}}
-            .delivery-card{{background:#ECFDF5;border:1.5px solid #059669;border-radius:12px;padding:18px;margin-bottom:24px;}}</style></head><body>
+            .delivery-card{{background:#ECFDF5;border:1.5px solid #059669;border-radius:12px;padding:18px;margin-bottom:24px;}}
+            .funnel-panel{{background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px;margin-bottom:24px;}}
+            .stat-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:18px;}}
+            .stat-card{{background:#F9FAFB;border:1px solid #E5E7EB;border-radius:10px;padding:14px;}}
+            .stat-card.amber{{background:#FFFBEB;border-color:#FDE68A;}}
+            .stat-card.emerald{{background:#ECFDF5;border-color:#A7F3D0;}}
+            .stat-lbl{{font-size:11px;font-weight:700;color:#6B7280;text-transform:uppercase;letter-spacing:0.4px;}}
+            .stat-val{{font-size:24px;font-weight:800;color:#111827;margin-top:3px;}}
+            .stat-sub{{font-size:11.5px;color:#6B7280;margin-top:2px;}}
+            .ref-pill{{display:inline-flex;align-items:center;gap:5px;background:#F3F4F6;border:1px solid #D1D5DB;border-radius:99px;padding:4px 10px;font-size:11.5px;font-weight:600;margin:3px 6px 3px 0;}}
+            .ref-pill strong{{color:#059669;}}</style></head><body>
             <h1>🛰️ Star Intel — Founder Signups, License Keys &amp; Telemetry</h1>
             {created_banner}
+            <section class="funnel-panel">
+              <h2 style="margin:0 0 14px;font-size:18px;">📊 Visitor &amp; Funnel Activity</h2>
+              <div class="stat-grid">
+                <div class="stat-card">
+                  <div class="stat-lbl">Saved Scans</div>
+                  <div class="stat-val">{total_saved_scans}</div>
+                  <div class="stat-sub">Total saved_scans records</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-lbl">License Keys</div>
+                  <div class="stat-val">{total_keys_count}</div>
+                  <div class="stat-sub" style="color:#059669;font-weight:600;">{total_activations} active activations</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-lbl">1. Scans Submitted</div>
+                  <div class="stat-val">{scan_sub_count}</div>
+                  <div class="stat-sub">/api/analyze submissions</div>
+                </div>
+                <div class="stat-card amber">
+                  <div class="stat-lbl" style="color:#B45309;">2. Checkout Clicked</div>
+                  <div class="stat-val" style="color:#B45309;">{checkout_count}</div>
+                  <div class="stat-sub" style="color:#B45309;font-weight:600;">{scan_to_checkout_cr} of scans</div>
+                </div>
+                <div class="stat-card emerald">
+                  <div class="stat-lbl" style="color:#065F46;">3. License Unlocked</div>
+                  <div class="stat-val" style="color:#059669;">{unlock_count}</div>
+                  <div class="stat-sub" style="color:#065F46;font-weight:600;">{checkout_to_unlock_cr} of checkout ({overall_cr} overall)</div>
+                </div>
+              </div>
+              <div style="margin-bottom:16px;">
+                <div class="stat-lbl" style="margin-bottom:6px;">Top Referrers</div>
+                <div>{ref_pills_html}</div>
+              </div>
+              <div>
+                <div class="stat-lbl" style="margin-bottom:6px;">Recent Funnel Events ({len(recent_funnel_events)})</div>
+                <table style="margin-bottom:0;">
+                  <thead><tr><th>Event</th><th>Scan ID</th><th>Domain</th><th>Referrer Host</th><th>Timestamp</th></tr></thead>
+                  <tbody>{funnel_rows}</tbody>
+                </table>
+              </div>
+            </section>
             <h3>0. Mint New License Key</h3>
             <form class="mint-form" method="POST" action="/admin/keys">
               <input type="hidden" name="token" value="{html.escape(auth_tok, quote=True)}" />
@@ -1326,6 +1564,13 @@ class StarIntelHandler(BaseHTTPRequestHandler):
 
                 cache_key = f"{clean_url}|{custom_desc}|{custom_icp}".lower()
                 scan_id = make_scan_id(cache_key, check_date)
+                ref_host = extract_referrer_host(self.headers, qs.get("referrer", [""])[0])
+                log_funnel_event(
+                    event_name="scan_submitted",
+                    scan_id=scan_id,
+                    domain=clean_url,
+                    referrer_host=ref_host,
+                )
                 cached = get_cached_analysis(cache_key)
                 if cached and not qs.get("nocache"):
                     if not isinstance(cached.get("switch_leads"), list):

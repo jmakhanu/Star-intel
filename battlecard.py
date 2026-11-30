@@ -9,8 +9,18 @@ Generates:
 Preserves strict provenance separation between `✓ OBSERVED` and `⚠ [Unverified / Inferred]`.
 """
 
+import os
 import html
 import json
+
+
+def get_analytics_tag() -> str:
+    src = os.getenv("ANALYTICS_SCRIPT_SRC", "").strip()
+    if not src or not (src.startswith("https://") or src.startswith("http://") or src.startswith("/")):
+        return ""
+    domain = os.getenv("ANALYTICS_DOMAIN", "").strip()
+    dom_attr = f' data-domain="{html.escape(domain, quote=True)}"' if domain else ""
+    return f'<script defer{dom_attr} src="{html.escape(src, quote=True)}"></script>'
 
 
 def _esc(val) -> str:
@@ -225,6 +235,7 @@ def render_battlecard_html(scan_data: dict, scan_id: str, plan_name: str = "Unlo
             f"{str(c.get('sales_displacement_wedge', '')).replace('|', '/')} |"
         )
     export_md_json = json.dumps("\n".join(md_lines))
+    analytics_tag = get_analytics_tag()
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -234,6 +245,7 @@ def render_battlecard_html(scan_data: dict, scan_id: str, plan_name: str = "Unlo
 <title>{startup} — 1-Page Sales Battlecard | Star Intel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+{analytics_tag}
 <style>
   :root {{
     --obsidian: #111827;
@@ -784,17 +796,19 @@ def render_battlecard_locked_html(
 
     if _is_valid_http_url(onetime_url):
         lbl1 = "Checkout $19 (PayPal / Card) →" if "paypal.com" in onetime_url.lower() else "Get Founder Pass ($19) →"
-        onetime_cta = f'<a class="plan-btn" href="{_esc(onetime_url)}" target="_blank" rel="noopener">{lbl1}</a>'
+        onetime_cta = f'<a class="plan-btn" href="{_esc(onetime_url)}" target="_blank" rel="noopener" onclick="trackCheckoutClick(\'Founder Pass $19\')">{lbl1}</a>'
     else:
         fb1 = _fallback_request_href(contact_email, "Founder Pass ($19 one-time)", raw_domain)
-        onetime_cta = f'<a class="plan-btn" href="{_esc(fb1)}">✉️ Request Founder Pass ($19) →</a>'
+        onetime_cta = f'<a class="plan-btn" href="{_esc(fb1)}" onclick="trackCheckoutClick(\'Founder Pass $19 (Direct Request)\')">✉️ Request Founder Pass ($19) →</a>'
 
     if _is_valid_http_url(monthly_url):
         lbl2 = "Subscribe $29/mo (PayPal / Card) →" if "paypal.com" in monthly_url.lower() else "Start Growth Radar ($29/mo) →"
-        monthly_cta = f'<a class="plan-btn" href="{_esc(monthly_url)}" target="_blank" rel="noopener">{lbl2}</a>'
+        monthly_cta = f'<a class="plan-btn" href="{_esc(monthly_url)}" target="_blank" rel="noopener" onclick="trackCheckoutClick(\'Growth Radar $29/mo\')">{lbl2}</a>'
     else:
         fb2 = _fallback_request_href(contact_email, "Growth Radar ($29/mo)", raw_domain)
-        monthly_cta = f'<a class="plan-btn" href="{_esc(fb2)}">✉️ Request Growth Radar ($29/mo) →</a>'
+        monthly_cta = f'<a class="plan-btn" href="{_esc(fb2)}" onclick="trackCheckoutClick(\'Growth Radar $29/mo (Direct Request)\')">✉️ Request Growth Radar ($29/mo) →</a>'
+
+    analytics_tag = get_analytics_tag()
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -804,6 +818,7 @@ def render_battlecard_locked_html(
 <title>Unlock Sales Battlecard — {startup} | Star Intel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+{analytics_tag}
 <style>
   body {{
     margin: 0;
@@ -941,6 +956,33 @@ def render_battlecard_locked_html(
   </div>
 
 <script>
+function trackCheckoutClick(planName) {{
+  try {{
+    var refHost = "";
+    if (document.referrer) {{
+      try {{ refHost = new URL(document.referrer).hostname; }} catch (e) {{ refHost = document.referrer; }}
+    }}
+    var payload = {{
+      event_name: "checkout_clicked",
+      plan: planName || "checkout",
+      scan_id: {json.dumps(scan_id)},
+      domain: {json.dumps(raw_domain)},
+      referrer_host: refHost
+    }};
+    var bodyStr = JSON.stringify(payload);
+    if (navigator.sendBeacon) {{
+      navigator.sendBeacon("/api/event", new Blob([bodyStr], {{ type: "application/json" }}));
+    }} else {{
+      fetch("/api/event", {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/json" }},
+        body: bodyStr,
+        keepalive: true
+      }});
+    }}
+  }} catch (e) {{}}
+}}
+
 async function verifyGateKey() {{
   const key = document.getElementById("gateLicenseInput").value.trim();
   const errEl = document.getElementById("gateErr");
@@ -954,7 +996,12 @@ async function verifyGateKey() {{
     const resp = await fetch("/api/unlock", {{
       method: "POST",
       headers: {{ "Content-Type": "application/json" }},
-      body: JSON.stringify({{ license_key: key, scan_id: {json.dumps(scan_id)} }})
+      body: JSON.stringify({{
+        license_key: key,
+        scan_id: {json.dumps(scan_id)},
+        domain: {json.dumps(raw_domain)},
+        referrer: document.referrer || ""
+      }})
     }});
     const res = await resp.json();
     if (!resp.ok || !res.unlocked) {{
