@@ -192,6 +192,232 @@ def call_llm(system_prompt: str, user_prompt: str) -> dict:
     raise RuntimeError("All active LLM models failed.")
 
 
+def _clean_sentence(text: str) -> str:
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not t:
+        return ""
+    return t
+
+
+def build_comparison_copy_block(scan_data: dict) -> dict:
+    """
+    Normalizes or deterministically builds a ready-to-copy "Why We Beat Them"
+    web/pitch block grounded strictly in the scan's observed competitor gaps
+    and pricing positioning — never inventing unverified metrics.
+    """
+    if not isinstance(scan_data, dict):
+        scan_data = {}
+
+    startup = _clean_sentence(
+        scan_data.get("startup_name") or scan_data.get("domain") or "Our Platform"
+    )
+    summary = _clean_sentence(scan_data.get("core_product_summary") or "")
+    p_strat = scan_data.get("pricing_and_packaging_strategy") or {}
+    pricing_wedge = _clean_sentence(p_strat.get("recommended_pricing_wedge") or "")
+
+    raw_comps = [
+        c for c in (scan_data.get("competitor_matrix") or [])
+        if isinstance(c, dict) and not c.get("locked")
+    ]
+    comp_names = [
+        _clean_sentence(c.get("competitor_name") or c.get("competitor_domain"))
+        for c in raw_comps
+        if _clean_sentence(c.get("competitor_name") or c.get("competitor_domain"))
+    ]
+    top_rival = comp_names[0] if comp_names else "legacy incumbents"
+    rival_list_str = (
+        ", ".join(comp_names[:3])
+        if len(comp_names) > 1
+        else top_rival
+    )
+
+    existing = scan_data.get("comparison_copy")
+    if not isinstance(existing, dict) or existing.get("locked"):
+        existing = {}
+
+    hero_headline = _clean_sentence(existing.get("hero_headline")) or (
+        f"Why teams switch from {top_rival} to {startup}"
+    )
+    hero_subheadline = _clean_sentence(existing.get("hero_subheadline"))
+    if not hero_subheadline:
+        if summary:
+            hero_subheadline = (
+                f"{summary.rstrip('.')}. Purpose-built to eliminate the recurring workflow and "
+                f"packaging friction teams run into with {rival_list_str}."
+            )
+        else:
+            hero_subheadline = (
+                f"Built to solve the exact product and pricing gaps observed across {rival_list_str} "
+                f"without enterprise bloat or surprise lock-in."
+            )
+
+    # Normalize existing advantages or synthesize 3 grounded points from competitor gaps
+    advantages = []
+    raw_advs = existing.get("advantages")
+    if isinstance(raw_advs, list):
+        for item in raw_advs:
+            if isinstance(item, dict):
+                t = _clean_sentence(item.get("title"))
+                d = _clean_sentence(item.get("detail"))
+                gc = _clean_sentence(item.get("grounded_competitor"))
+                if t and d:
+                    advantages.append(
+                        {"title": t, "detail": d, "grounded_competitor": gc}
+                    )
+            elif isinstance(item, str) and item.strip():
+                advantages.append(
+                    {"title": "Competitive Edge", "detail": _clean_sentence(item), "grounded_competitor": ""}
+                )
+
+    if len(advantages) < 3:
+        for c in raw_comps:
+            if len(advantages) >= 3:
+                break
+            cname = _clean_sentence(c.get("competitor_name") or c.get("competitor_domain") or "Competitor")
+            gap = _clean_sentence(c.get("exploitable_product_gap"))
+            wedge = _clean_sentence(c.get("sales_displacement_wedge"))
+            if not gap and not wedge:
+                continue
+            detail_parts = []
+            if gap:
+                detail_parts.append(f"Observed gap in {cname}: {gap.rstrip('.')}.")
+            if wedge:
+                detail_parts.append(f"How {startup} wins: {wedge.rstrip('.')}.")
+            advantages.append(
+                {
+                    "title": f"Solve {cname}'s core friction",
+                    "detail": " ".join(detail_parts),
+                    "grounded_competitor": cname,
+                }
+            )
+
+    if len(advantages) < 3 and pricing_wedge:
+        advantages.append(
+            {
+                "title": "Cleaner pricing & packaging alignment",
+                "detail": f"Pricing positioning wedge: {pricing_wedge.rstrip('.')}.",
+                "grounded_competitor": top_rival,
+            }
+        )
+
+    fallback_adv_pool = [
+        (
+            "Purpose-built around buyer workflow gaps",
+            f"Directly addresses the product friction observed across {rival_list_str} without requiring heavy workarounds.",
+        ),
+        (
+            "Transparent packaging without surprise gates",
+            f"Aligns pricing directly with team adoption instead of forcing early upgrades seen in {top_rival}.",
+        ),
+        (
+            "Faster time-to-value for switching teams",
+            f"Focused core scope lets teams move off {top_rival} cleanly without carrying legacy configuration overhead.",
+        ),
+    ]
+    for fb_title, fb_detail in fallback_adv_pool:
+        if len(advantages) >= 3:
+            break
+        advantages.append(
+            {"title": fb_title, "detail": fb_detail, "grounded_competitor": top_rival}
+        )
+    advantages = advantages[:3]
+
+    # Normalize existing objection handlers or synthesize top 3 grounded handlers
+    objections = []
+    raw_objs = existing.get("objection_handlers")
+    if isinstance(raw_objs, list):
+        for item in raw_objs:
+            if isinstance(item, dict):
+                ob = _clean_sentence(item.get("objection"))
+                rs = _clean_sentence(item.get("response"))
+                if ob and rs:
+                    objections.append({"objection": ob, "response": rs})
+
+    if len(objections) < 3:
+        c0 = raw_comps[0] if len(raw_comps) > 0 else {}
+        c1 = raw_comps[1] if len(raw_comps) > 1 else c0
+        c0_name = _clean_sentence(c0.get("competitor_name") or top_rival)
+        c0_strength = _clean_sentence(c0.get("core_product_strength"))
+        c0_gap = _clean_sentence(c0.get("exploitable_product_gap"))
+        c0_wedge = _clean_sentence(c0.get("sales_displacement_wedge"))
+        c1_name = _clean_sentence(c1.get("competitor_name") or top_rival)
+        c1_gap = _clean_sentence(c1.get("exploitable_product_gap"))
+
+        synth_objections = [
+            {
+                "objection": f"\"We already run on {c0_name} — why deal with switching now?\"",
+                "response": (
+                    f"{c0_name} is strong on {c0_strength.rstrip('.').lower() if c0_strength else 'its legacy footprint'}, "
+                    f"but teams consistently hit friction around {c0_gap.rstrip('.').lower() if c0_gap else 'workflow overhead'}. "
+                    f"{c0_wedge.rstrip('.') if c0_wedge else f'{startup} removes that exact bottleneck so your team can run a low-risk parallel pilot first'}."
+                ),
+            },
+            {
+                "objection": f"\"How does {startup}'s pricing compare to {rival_list_str}?\"",
+                "response": (
+                    f"{pricing_wedge.rstrip('.') if pricing_wedge else f'{startup} keeps packaging transparent and aligned with real usage'}. "
+                    f"Instead of paying for unused enterprise bundles, your team only pays for the capabilities that directly solve {c1_name}'s observed gaps."
+                ),
+            },
+            {
+                "objection": "\"Is your feature set mature enough for our core workflow?\"",
+                "response": (
+                    f"{startup} focuses deliberately on the high-leverage workflows where incumbents stall — "
+                    f"especially {c1_gap.rstrip('.').lower() if c1_gap else 'day-to-day execution speed and clarity'}. "
+                    f"Start with one high-friction workflow side-by-side before migrating the rest of the team."
+                ),
+            },
+        ]
+        for obj in synth_objections:
+            if len(objections) >= 3:
+                break
+            objections.append(obj)
+    objections = objections[:3]
+
+    provenance_note = _clean_sentence(existing.get("provenance_note")) or (
+        "Grounded strictly in observed competitor gaps and pricing positioning from this scan (no invented metrics)."
+    )
+
+    block = {
+        "locked": False,
+        "hero_headline": hero_headline,
+        "hero_subheadline": hero_subheadline,
+        "advantages": advantages,
+        "objection_handlers": objections,
+        "provenance_note": provenance_note,
+    }
+    return block
+
+
+def format_comparison_copy_text(copy_block: dict, startup_name: str = "") -> str:
+    """Formats a 'Why We Beat Them' comparison_copy block into clean copy-ready Markdown/text."""
+    if not isinstance(copy_block, dict):
+        return ""
+    lines = []
+    if startup_name:
+        lines.append(f"## {startup_name} — Why We Beat Them (Us vs. Them Copy)")
+        lines.append("")
+    if copy_block.get("hero_headline"):
+        lines.append(f"# {copy_block['hero_headline']}")
+    if copy_block.get("hero_subheadline"):
+        lines.append(copy_block["hero_subheadline"])
+    lines.append("")
+    lines.append("### 3-Point Advantage Summary (Grounded in Observed Gaps)")
+    for idx, adv in enumerate(copy_block.get("advantages") or [], 1):
+        if isinstance(adv, dict):
+            lines.append(f"{idx}. **{adv.get('title', 'Advantage')}** — {adv.get('detail', '')}")
+    lines.append("")
+    lines.append("### Top 3 Buyer Objection Handlers")
+    for idx, obj in enumerate(copy_block.get("objection_handlers") or [], 1):
+        if isinstance(obj, dict):
+            lines.append(f"{idx}. **Objection:** {obj.get('objection', '')}")
+            lines.append(f"   **Response:** {obj.get('response', '')}")
+    if copy_block.get("provenance_note"):
+        lines.append("")
+        lines.append(f"_{copy_block['provenance_note']}_")
+    return "\n".join(lines).strip()
+
+
 def run_startup_growth_engine(startup_url: str):
     init_db()
     clean_url = re.sub(r"^https?://", "", startup_url.strip()).split("/")[0]

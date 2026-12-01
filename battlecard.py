@@ -13,6 +13,8 @@ import os
 import html
 import json
 
+from star_intel_growth import build_comparison_copy_block, format_comparison_copy_text
+
 
 def get_analytics_tag() -> str:
     src = os.getenv("ANALYTICS_SCRIPT_SRC", "").strip()
@@ -235,6 +237,66 @@ def render_battlecard_html(scan_data: dict, scan_id: str, plan_name: str = "Unlo
             f"{str(c.get('sales_displacement_wedge', '')).replace('|', '/')} |"
         )
     export_md_json = json.dumps("\n".join(md_lines))
+
+    comp_copy = build_comparison_copy_block(scan_data)
+    export_copy_text = format_comparison_copy_text(
+        comp_copy, str(scan_data.get("startup_name") or scan_data.get("domain") or "")
+    )
+    export_copy_json = json.dumps(export_copy_text)
+
+    adv_items_html = []
+    for idx, adv in enumerate(comp_copy.get("advantages") or [], 1):
+        if not isinstance(adv, dict):
+            continue
+        gc = str(adv.get("grounded_competitor") or "").strip()
+        gc_pill = f'<span class="badge-obs mono" style="margin-left:6px;">vs. {_esc(gc)}</span>' if gc else ""
+        adv_items_html.append(
+            f'<div class="copy-point">'
+            f'<div class="copy-point-title">{idx}. {_esc(adv.get("title"))}{gc_pill}</div>'
+            f'<div class="copy-point-body">{_esc(adv.get("detail"))}</div>'
+            f'</div>'
+        )
+
+    obj_items_html = []
+    for idx, obj in enumerate(comp_copy.get("objection_handlers") or [], 1):
+        if not isinstance(obj, dict):
+            continue
+        obj_items_html.append(
+            f'<div class="obj-item">'
+            f'<div class="obj-q"><strong>Objection #{idx}:</strong> {_esc(obj.get("objection"))}</div>'
+            f'<div class="obj-a"><strong>Response:</strong> {_esc(obj.get("response"))}</div>'
+            f'</div>'
+        )
+
+    comparison_copy_section = f"""
+    <section class="card-section copy-panel" id="comparisonCopySection">
+      <div class="copy-panel-head">
+        <div>
+          <div class="section-heading mono" style="color:#065F46;margin-bottom:2px;">"WHY WE BEAT THEM" — COMPARISON LANDING &amp; PITCH COPY</div>
+          <div style="font-size:10.5px;color:#4B5563;">{_esc(comp_copy.get("provenance_note"))}</div>
+        </div>
+        <span class="copy-wrap no-print">
+          <button type="button" class="inline-copy-btn" onclick="copyComparisonBlock(this)">📋 Copy Comparison Block</button>
+          <span class="copy-tip" role="status"></span>
+        </span>
+      </div>
+      <div class="copy-hero-box">
+        <div class="copy-hero-title">{_esc(comp_copy.get("hero_headline"))}</div>
+        <div class="copy-hero-sub">{_esc(comp_copy.get("hero_subheadline"))}</div>
+      </div>
+      <div class="copy-two-col">
+        <div>
+          <div class="section-heading mono">3-POINT ADVANTAGE SUMMARY (OBSERVED GAPS)</div>
+          {"".join(adv_items_html)}
+        </div>
+        <div>
+          <div class="section-heading mono">TOP 3 BUYER OBJECTION HANDLERS</div>
+          {"".join(obj_items_html)}
+        </div>
+      </div>
+    </section>
+    """
+
     analytics_tag = get_analytics_tag()
 
     return f"""<!DOCTYPE html>
@@ -549,6 +611,79 @@ def render_battlecard_html(scan_data: dict, scan_id: str, plan_name: str = "Unlo
     color: #881337;
     break-inside: avoid;
   }}
+  .copy-panel {{
+    background: #F9FAFB;
+    border: 1.5px solid var(--emerald-border);
+    border-radius: 10px;
+    padding: 13px 15px;
+    break-inside: avoid;
+  }}
+  .copy-panel-head {{
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }}
+  .inline-copy-btn {{
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-inline-size: 32px;
+    min-block-size: 32px;
+    padding: 6px 11px;
+    border-radius: 7px;
+    border: 1px solid var(--emerald);
+    background: var(--emerald);
+    color: #FFFFFF;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }}
+  .inline-copy-btn:hover {{ background: #047857; }}
+  .copy-hero-box {{
+    background: #FFFFFF;
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--obsidian);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }}
+  .copy-hero-title {{
+    font-size: 14.5px;
+    font-weight: 800;
+    color: var(--obsidian);
+    margin-bottom: 3px;
+  }}
+  .copy-hero-sub {{
+    font-size: 12px;
+    color: #374151;
+  }}
+  .copy-two-col {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }}
+  .copy-point, .obj-item {{
+    background: #FFFFFF;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 10px;
+    margin-bottom: 7px;
+    font-size: 11.5px;
+  }}
+  .copy-point-title {{
+    font-weight: 700;
+    color: var(--obsidian);
+    margin-bottom: 2px;
+  }}
+  .copy-point-body {{ color: #374151; }}
+  .obj-q {{ font-weight: 600; color: var(--obsidian); margin-bottom: 3px; }}
+  .obj-a {{ color: #065F46; }}
+  @media (max-width: 780px) {{
+    .copy-two-col {{ grid-template-columns: 1fr; }}
+  }}
   .sheet-footer {{
     margin-top: 12px;
     padding-top: 8px;
@@ -627,6 +762,12 @@ def render_battlecard_html(scan_data: dict, scan_id: str, plan_name: str = "Unlo
         </button>
         <span class="copy-tip" role="status"></span>
       </span>
+      <span class="copy-wrap">
+        <button type="button" id="copyWhyBtn" class="tb-btn" onclick="copyComparisonBlock(this)">
+          ⚡ Copy "Why We Beat Them" Copy
+        </button>
+        <span class="copy-tip" role="status"></span>
+      </span>
       <button type="button" class="tb-btn tb-btn-primary" onclick="window.print()">
         🖨️ Save 1-Page PDF / Print
       </button>
@@ -679,6 +820,8 @@ def render_battlecard_html(scan_data: dict, scan_id: str, plan_name: str = "Unlo
       </table>
     </section>
 
+    {comparison_copy_section}
+
     {signals_section}
 
     <section class="cso-box">
@@ -695,6 +838,7 @@ def render_battlecard_html(scan_data: dict, scan_id: str, plan_name: str = "Unlo
 <script>
 const EXPORT_TABLE_HTML = {export_table_json};
 const EXPORT_TABLE_MD = {export_md_json};
+const EXPORT_COMPARISON_COPY = {export_copy_json};
 const copyTimers = new WeakMap();
 let lastAnnouncement = "";
 
@@ -747,6 +891,10 @@ function copyBattlecardHtml(btn) {{
 
 function copyBattlecardMd(btn) {{
   writeClipboard(EXPORT_TABLE_MD, btn, "Markdown Copied!");
+}}
+
+function copyComparisonBlock(btn) {{
+  writeClipboard(EXPORT_COMPARISON_COPY, btn, "Comparison Copy Copied!");
 }}
 </script>
 </body>
@@ -915,7 +1063,7 @@ def render_battlecard_locked_html(
     <span class="tag mono">LOCKED SALES BATTLECARD • #{_esc(scan_id)}</span>
     <h1>Unlock {startup}'s 1-Page Printable Battlecard</h1>
     <p>
-      The full 4-competitor <strong>Us vs. Them</strong> print-ready PDF battlecard, copyable HTML table, and all 15 live Switch-Intent Buyer Leads for <code>{domain}</code> require an active Founder Pass or Growth Radar license key.
+      The full 4-competitor <strong>Us vs. Them</strong> print-ready PDF battlecard, copyable <strong>"Why We Beat Them"</strong> landing copy &amp; objection handlers, and all 15 live Switch-Intent Buyer Leads (with 3-angle Public Reply, DM &amp; Cold Email outreach pack + CSV export) for <code>{domain}</code> require an active Founder Pass or Growth Radar license key.
     </p>
 
     <div class="plan-grid">

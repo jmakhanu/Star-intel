@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import os
+import io
 import re
+import csv
 import copy
 import hmac
 import time
@@ -16,8 +18,18 @@ from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
-from star_intel_growth import init_db, fetch_web_signal, verify_domain_and_emails, call_llm
-from switch_leads import init_switch_leads_db, find_switch_intent_leads
+from star_intel_growth import (
+    init_db,
+    fetch_web_signal,
+    verify_domain_and_emails,
+    call_llm,
+    build_comparison_copy_block,
+)
+from switch_leads import (
+    init_switch_leads_db,
+    find_switch_intent_leads,
+    ensure_switch_leads_outreach_pack,
+)
 from battlecard import render_battlecard_html, render_battlecard_locked_html
 
 PORT = int(os.getenv("PORT", 8080))
@@ -708,12 +720,17 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
         if idx < 2:
             item = dict(lead)
             item["locked"] = False
+            item["outreach_pack_locked"] = True
+            item["dm_draft"] = "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to reveal the Direct Message draft."
+            item["cold_email_subject"] = "Locked — Unlock to view cold email subject"
+            item["cold_email_body"] = "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to reveal the 3-sentence cold email pitch."
             teaser_leads.append(item)
         else:
             teaser_leads.append(
                 {
                     "id": lead.get("id") or f"sl_{idx + 1}",
                     "locked": True,
+                    "outreach_pack_locked": True,
                     "competitor_targeted": lead.get("competitor_targeted") or "",
                     "intent_type": lead.get("intent_type") or "Switch Intent",
                     "source_platform": lead.get("source_platform") or "Public Thread",
@@ -723,10 +740,58 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
                     "source_url": "",
                     "pain_snippet": "Unlock to inspect this buyer's exact public pain quote and source thread URL.",
                     "outreach_reply": "Unlock to view the tailored non-spammy outreach reply.",
+                    "dm_draft": "Unlock to view the tailored X/LinkedIn DM opener.",
+                    "cold_email_subject": "Locked — Unlock to view cold email subject",
+                    "cold_email_body": "Unlock to view the 3-sentence cold email pitch.",
                     "reply_provenance": lead.get("reply_provenance") or "ai_draft",
                 }
             )
     gated["switch_leads"] = teaser_leads
+
+    top_rival_name = (
+        (full_comps[0].get("competitor_name") or full_comps[0].get("competitor_domain"))
+        if full_comps and isinstance(full_comps[0], dict)
+        else "legacy competitors"
+    )
+    startup_label = str(gated.get("startup_name") or gated.get("domain") or "Your Product")
+    gated["comparison_copy_locked"] = True
+    gated["comparison_copy"] = {
+        "locked": True,
+        "hero_headline": f"Why teams switch from {top_rival_name} to {startup_label}",
+        "hero_subheadline": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to reveal your ready-to-paste Us vs. Them hero block, 3 observed-gap advantages & top 3 buyer objection handlers.",
+        "advantages": [
+            {
+                "title": f"Solve {top_rival_name}'s observed workflow friction",
+                "detail": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to copy the full gap-grounded positioning point.",
+                "grounded_competitor": top_rival_name,
+            },
+            {
+                "title": "Eliminate rival pricing & packaging bloat",
+                "detail": "Unlock to reveal the full observed-gap advantage summary.",
+                "grounded_competitor": "",
+            },
+            {
+                "title": "Win head-to-head displacement evaluations",
+                "detail": "Unlock to reveal the full observed-gap advantage summary.",
+                "grounded_competitor": "",
+            },
+        ],
+        "objection_handlers": [
+            {
+                "objection": f"\"We already run on {top_rival_name} — why switch now?\"",
+                "response": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to copy all 3 grounded buyer objection handlers.",
+            },
+            {
+                "objection": "\"How does your pricing compare to category incumbents?\"",
+                "response": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to copy all 3 grounded buyer objection handlers.",
+            },
+            {
+                "objection": "\"Can your team support our core workflow cleanly?\"",
+                "response": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to copy all 3 grounded buyer objection handlers.",
+            },
+        ],
+        "provenance_note": "Locked preview — full copy grounded strictly in observed competitor gaps unlocks on activation.",
+    }
 
     full_prospects = gated.get("customer_prospects") or []
     teaser_prospects = []
@@ -786,12 +851,25 @@ def format_unlocked_payload(full_data: dict, scan_id: str, plan: str) -> dict:
     out["plan"] = plan or "Founder Pass"
     out["scan_id"] = scan_id
     out["battlecard_url"] = f"/battlecard/{scan_id}"
+    out["export_leads_csv_url"] = f"/api/export-leads/{scan_id}.csv"
     for key in ("competitor_matrix", "switch_leads", "customer_prospects", "growth_playbooks"):
         items = out.get(key)
         if isinstance(items, list):
             for item in items:
                 if isinstance(item, dict):
                     item["locked"] = False
+    ensure_switch_leads_outreach_pack(
+        out.get("switch_leads") or [],
+        startup_name=str(out.get("startup_name") or out.get("domain") or ""),
+        target_domain=str(out.get("domain") or ""),
+        product_summary=str(out.get("core_product_summary") or ""),
+        competitors=out.get("competitor_matrix") or [],
+    )
+    for sl in out.get("switch_leads") or []:
+        if isinstance(sl, dict):
+            sl["outreach_pack_locked"] = False
+    out["comparison_copy"] = build_comparison_copy_block(out)
+    out["comparison_copy_locked"] = False
     p_strat = out.get("pricing_and_packaging_strategy")
     if isinstance(p_strat, dict):
         p_strat["market_pricing_benchmark_locked"] = False
@@ -1108,6 +1186,88 @@ class StarIntelHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/unlock":
             self._handle_unlock(qs=qs)
+            return
+
+        if parsed.path.startswith("/api/export-leads/"):
+            raw_part = parsed.path[len("/api/export-leads/"):].strip().strip("/")
+            scan_id = raw_part[:-4] if raw_part.lower().endswith(".csv") else raw_part
+            lic = verify_license_key(self._extract_license_key(qs=qs), activate=False)
+            if not lic:
+                self.send_json(
+                    {
+                        "error": "Unlock required: Founder Pass ($19) or Growth Radar ($29/mo) license key needed to export leads CSV."
+                    },
+                    403,
+                )
+                return
+            saved = get_scan_record(scan_id)
+            if not saved:
+                self.send_json({"error": "Scan not found."}, 404)
+                return
+
+            leads = copy.deepcopy(saved.get("switch_leads") or [])
+            ensure_switch_leads_outreach_pack(
+                leads,
+                startup_name=str(saved.get("startup_name") or saved.get("domain") or ""),
+                target_domain=str(saved.get("domain") or ""),
+                product_summary=str(saved.get("core_product_summary") or ""),
+                competitors=saved.get("competitor_matrix") or [],
+            )
+
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow(
+                [
+                    "id",
+                    "competitor_targeted",
+                    "intent_type",
+                    "source_platform",
+                    "provenance_status",
+                    "published_date",
+                    "thread_title",
+                    "source_url",
+                    "pain_snippet",
+                    "public_reply",
+                    "dm_draft",
+                    "cold_email_subject",
+                    "cold_email_body",
+                    "reply_provenance",
+                ]
+            )
+            for l in leads:
+                if not isinstance(l, dict):
+                    continue
+                writer.writerow(
+                    [
+                        l.get("id", ""),
+                        l.get("competitor_targeted", ""),
+                        l.get("intent_type", ""),
+                        l.get("source_platform", ""),
+                        l.get("provenance_status", ""),
+                        l.get("published_date", ""),
+                        l.get("thread_title", ""),
+                        l.get("source_url", ""),
+                        l.get("pain_snippet", ""),
+                        l.get("outreach_reply", ""),
+                        l.get("dm_draft", ""),
+                        l.get("cold_email_subject", ""),
+                        l.get("cold_email_body", ""),
+                        l.get("reply_provenance", ""),
+                    ]
+                )
+
+            csv_bytes = buf.getvalue().encode("utf-8")
+            safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", scan_id) or "leads"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header(
+                "Content-Disposition",
+                f'attachment; filename="StarIntel_Outreach_Leads_{safe_id}.csv"',
+            )
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self._send_security_headers()
+            self.end_headers()
+            self.wfile.write(csv_bytes)
             return
 
         if parsed.path.startswith("/api/scan/"):
@@ -1573,6 +1733,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 )
                 cached = get_cached_analysis(cache_key)
                 if cached and not qs.get("nocache"):
+                    cache_dirty = False
                     if not isinstance(cached.get("switch_leads"), list):
                         sw_res = find_switch_intent_leads(
                             target_domain=clean_url,
@@ -1590,6 +1751,18 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                             "observed_count": sw_res["observed_count"],
                             "scan_date": sw_res["scan_date"],
                         }
+                        cache_dirty = True
+                    ensure_switch_leads_outreach_pack(
+                        cached.get("switch_leads") or [],
+                        startup_name=str(cached.get("startup_name") or clean_url),
+                        target_domain=clean_url,
+                        product_summary=str(cached.get("core_product_summary") or custom_desc),
+                        competitors=cached.get("competitor_matrix") or [],
+                    )
+                    if not isinstance(cached.get("comparison_copy"), dict) or cached["comparison_copy"].get("locked"):
+                        cached["comparison_copy"] = build_comparison_copy_block(cached)
+                        cache_dirty = True
+                    if cache_dirty:
                         set_cached_analysis(cache_key, cached)
                     save_scan_record(scan_id, cached, user_email=user_email)
                     log_scan_event(clean_url, user_email, "CACHED_INSTANT_RECON", ip_addr)
@@ -1664,7 +1837,12 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
    - "email_subject": Specific 5-word subject line (NO generic fluff)
    - "email_body": Under 95 words, written FROM {clean_url} TO this customer. NEVER say 'I hope this email finds you well' and NEVER use bullet-point feature dumps. Use a 3-paragraph First-Customer structure anchored to the buying_trigger.
 6. "growth_playbooks": list of 3 objects with keys "growth_channel", "tactical_action", "expected_roi".
-7. "red_team_cso_verdict": Brutally honest critique of the #1 threat to {clean_url}."""
+7. "red_team_cso_verdict": Brutally honest critique of the #1 threat to {clean_url}.
+8. "comparison_copy": ready-to-paste "Why We Beat Them" web/pitch block grounded strictly in observed competitor gaps (NEVER invent unverified percentages, ROI numbers, or metrics):
+   - "hero_headline": punchy comparison headline
+   - "hero_subheadline": 1-sentence value subheadline anchored to rival friction
+   - "advantages": list of 3 objects with keys "title", "detail", "grounded_competitor"
+   - "objection_handlers": list of 3 objects with keys "objection", "response" """
 
                 user_p = f"CHECK_DATE: {check_date}\nPRICING_SIGNAL_DETECTED: {pricing_page_fetched}\nSTARTUP ({clean_url}):\n{startup_home[:2800]}\n\nPRICING:\n{startup_pricing[:2200]}\n\nMARKET & CUSTOMERS:\n{market_search[:2800]}"
                 try:
@@ -1684,6 +1862,7 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
                     data["growth_playbooks"] = []
 
                 enforce_provenance_labels(data, clean_url, check_date)
+                data["comparison_copy"] = build_comparison_copy_block(data)
 
                 prospects = data.get("customer_prospects")
                 if not isinstance(prospects, list):

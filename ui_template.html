@@ -586,6 +586,76 @@
     border-color: var(--emerald);
     box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.12);
   }
+  .channel-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    padding: 4px;
+    border-radius: 9px;
+    margin-bottom: 10px;
+  }
+  .channel-tab {
+    flex: 1;
+    min-inline-size: 96px;
+    min-block-size: 30px;
+    padding: 6px 10px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .channel-tab.active {
+    background: var(--obsidian);
+    color: #FFFFFF;
+  }
+  .channel-pane { display: none; }
+  .channel-pane.active { display: block; }
+  .locked-outreach-pill {
+    margin-top: 10px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: var(--surface-subtle);
+    border: 1px dashed var(--border-strong);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .comparison-hero {
+    background: var(--surface);
+    border: 1.5px solid var(--obsidian);
+    border-left: 5px solid var(--emerald);
+    border-radius: 14px;
+    padding: 20px 22px;
+    margin-bottom: 16px;
+    box-shadow: var(--shadow-sm);
+  }
+  .comparison-point {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 15px 17px;
+    margin-bottom: 12px;
+    box-shadow: var(--shadow-sm);
+  }
+  .objection-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--obsidian);
+    border-radius: 12px;
+    padding: 15px 17px;
+    margin-bottom: 12px;
+    box-shadow: var(--shadow-sm);
+  }
 
   .table-wrap {
     background: var(--surface);
@@ -1138,9 +1208,9 @@
             <div style="font-weight:800;font-size:15px;margin-top:2px;">Founder Pass</div>
             <div class="plan-price">$19 <span style="font-size:12px;font-weight:600;color:var(--muted);">one-time</span></div>
             <ul class="plan-list">
-              <li>All 4 Competitors &amp; pricing provenance</li>
-              <li>All 15 live Switch-Intent Buyer Leads</li>
-              <li>1-Page PDF Battlecard &amp; HTML table copy</li>
+              <li>All 4 Competitors &amp; "Why We Beat Them" copy</li>
+              <li>15 Switch-Intent Leads (Reply + DM + Cold Email)</li>
+              <li>1-Page PDF Battlecard &amp; CSV outreach export</li>
             </ul>
           </div>
           <a id="checkoutOnetimeLink" class="plan-cta" href="{{CHECKOUT_ONETIME_HREF}}"{{CHECKOUT_ONETIME_TARGET}}>{{CHECKOUT_ONETIME_LABEL}}</a>
@@ -1152,9 +1222,9 @@
             <div style="font-weight:800;font-size:15px;margin-top:2px;">Growth Radar</div>
             <div class="plan-price">$29 <span style="font-size:12px;font-weight:600;color:var(--muted);">/month</span></div>
             <ul class="plan-list">
-              <li>Unlimited full teardowns &amp; battlecards</li>
-              <li>Daily fresh 15 Switch-Intent Leads</li>
-              <li>CSV exports &amp; ongoing rival monitoring</li>
+              <li>Unlimited teardowns, landing copy &amp; battlecards</li>
+              <li>Daily fresh 15 Switch-Intent 3-angle packs</li>
+              <li>Authenticated CSV exports &amp; rival monitoring</li>
             </ul>
           </div>
           <a id="checkoutMonthlyLink" class="plan-cta" href="{{CHECKOUT_MONTHLY_HREF}}"{{CHECKOUT_MONTHLY_TARGET}}>{{CHECKOUT_MONTHLY_LABEL}}</a>
@@ -1380,9 +1450,11 @@ function openUnlockModal(reason) {
   if (reason === "battlecard") {
     document.getElementById("unlockModalTitle").textContent = "Unlock the 1-Page Printable PDF Sales Battlecard";
   } else if (reason === "leads") {
-    document.getElementById("unlockModalTitle").textContent = "Unlock All 15 Live Switch-Intent Buyer Leads";
+    document.getElementById("unlockModalTitle").textContent = "Unlock All 15 Switch Leads + 3-Angle Outreach Pack & CSV";
+  } else if (reason === "comparison_copy") {
+    document.getElementById("unlockModalTitle").textContent = "Unlock 'Why We Beat Them' Comparison Copy & Objection Handlers";
   } else {
-    document.getElementById("unlockModalTitle").textContent = "Unlock Competitors #2–#4, 15 Switch Leads & PDF Battlecard";
+    document.getElementById("unlockModalTitle").textContent = "Unlock Competitors #2–#4, Comparison Copy, 15 Switch Leads & PDF Battlecard";
   }
   if (!dlg.open) dlg.showModal();
 }
@@ -1658,6 +1730,74 @@ function copySwitchReply(idx, btn) {
   copySafeText(txt, btn);
 }
 
+function copySwitchDm(idx, btn) {
+  if (!lastData || !lastData.switch_leads || !lastData.switch_leads[idx]) return;
+  var sl = lastData.switch_leads[idx];
+  var txt = getEditedBody("switchDm_" + idx, sl.dm_draft);
+  copySafeText(txt, btn);
+}
+
+function copySwitchEmail(idx, btn) {
+  if (!lastData || !lastData.switch_leads || !lastData.switch_leads[idx]) return;
+  var sl = lastData.switch_leads[idx];
+  var subj = sl.cold_email_subject || ("Quick note on " + (sl.competitor_targeted || "alternatives"));
+  var body = getEditedBody("switchEmail_" + idx, sl.cold_email_body);
+  copySafeText("Subject: " + subj + "\n\n" + body, btn);
+}
+
+function openSwitchEmailGmail(idx) {
+  if (!lastData || !lastData.switch_leads || !lastData.switch_leads[idx]) return;
+  var sl = lastData.switch_leads[idx];
+  var su = encodeURIComponent(sl.cold_email_subject || ("Alternative to " + (sl.competitor_targeted || "")));
+  var body = encodeURIComponent(getEditedBody("switchEmail_" + idx, sl.cold_email_body));
+  window.open("https://mail.google.com/mail/?view=cm&fs=1&su=" + su + "&body=" + body, "_blank", "noopener");
+}
+
+function switchLeadChannel(idx, channel, btnEl) {
+  var card = btnEl.closest(".lead-card");
+  if (!card) return;
+  card.querySelectorAll(".channel-tab").forEach(function(b) { b.classList.remove("active"); });
+  card.querySelectorAll(".channel-pane").forEach(function(p) { p.classList.remove("active"); });
+  btnEl.classList.add("active");
+  var targetPane = document.getElementById("leadCh_" + idx + "_" + channel);
+  if (targetPane) targetPane.classList.add("active");
+}
+
+function formatComparisonCopyBlockText(d) {
+  var cc = (d && d.comparison_copy) ? d.comparison_copy : {};
+  var lines = [];
+  if (d && (d.startup_name || d.domain)) {
+    lines.push("## " + (d.startup_name || d.domain) + " — Why We Beat Them (Us vs. Them Copy)");
+    lines.push("");
+  }
+  if (cc.hero_headline) lines.push("# " + cc.hero_headline);
+  if (cc.hero_subheadline) lines.push(cc.hero_subheadline);
+  lines.push("");
+  lines.push("### 3-Point Advantage Summary (Grounded in Observed Gaps)");
+  (cc.advantages || []).forEach(function(adv, i) {
+    lines.push((i + 1) + ". **" + (adv.title || "Advantage") + "** — " + (adv.detail || ""));
+  });
+  lines.push("");
+  lines.push("### Top 3 Buyer Objection Handlers");
+  (cc.objection_handlers || []).forEach(function(obj, i) {
+    lines.push((i + 1) + ". **Objection:** " + (obj.objection || ""));
+    lines.push("   **Response:** " + (obj.response || ""));
+  });
+  if (cc.provenance_note) {
+    lines.push("");
+    lines.push("_" + cc.provenance_note + "_");
+  }
+  return lines.join("\n").trim();
+}
+
+function copyComparisonCopyBlock(btn) {
+  if (!lastData || !lastData.unlocked || lastData.comparison_copy_locked) {
+    openUnlockModal("comparison_copy");
+    return;
+  }
+  copySafeText(formatComparisonCopyBlockText(lastData), btn);
+}
+
 async function runAnalysis() {
   var url = document.getElementById("urlInput").value.trim();
   var desc = document.getElementById("descInput").value.trim();
@@ -1742,10 +1882,22 @@ function downloadCSV() {
 
 function downloadSwitchLeadsCSV() {
   if (!lastData || !lastData.unlocked) { openUnlockModal("leads"); return; }
+  if (lastData.scan_id) {
+    var licKey = getSavedLicenseKey();
+    var endpoint = "/api/export-leads/" + encodeURIComponent(lastData.scan_id) + ".csv" + (licKey ? ("?key=" + encodeURIComponent(licKey)) : "");
+    var dlLink = document.createElement("a");
+    dlLink.href = endpoint;
+    dlLink.download = "StarIntel_Outreach_Leads_" + (lastData.scan_id || "leads") + ".csv";
+    document.body.appendChild(dlLink);
+    dlLink.click();
+    dlLink.remove();
+    return;
+  }
   var rows = lastData.switch_leads || [];
   var keys = [
     "id", "competitor_targeted", "intent_type", "source_platform", "provenance_status",
-    "published_date", "thread_title", "source_url", "pain_snippet", "outreach_reply", "reply_provenance"
+    "published_date", "thread_title", "source_url", "pain_snippet",
+    "outreach_reply", "dm_draft", "cold_email_subject", "cold_email_body", "reply_provenance"
   ];
   var csvLines = [keys.join(",")];
   rows.forEach(function(r) {
@@ -1754,7 +1906,7 @@ function downloadSwitchLeadsCSV() {
   var blob = new Blob([csvLines.join("\n")], { type: "text/csv" });
   var a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "StarIntel_SwitchLeads_" + (lastData.startup_name || "Leads") + ".csv";
+  a.download = "StarIntel_Outreach_Leads_" + (lastData.startup_name || "Leads") + ".csv";
   a.click();
 }
 
@@ -1818,6 +1970,81 @@ function renderSwitchLeadCard(sl, idx) {
     '</div>';
   }
 
+  var packLocked = !!sl.outreach_pack_locked;
+
+  var outreachSection = "";
+  if (packLocked) {
+    outreachSection =
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px;flex-wrap:wrap;">' +
+        '<span class="badge-draft mono">' + escapeHtml(replyTag) + ' • Editable</span>' +
+        '<span class="mono" style="font-size:10.5px;color:var(--muted);">Public reply preview</span>' +
+      '</div>' +
+      '<div class="email-draft" id="switchReply_' + idx + '" contenteditable="true" spellcheck="false">' + escapeHtml(sl.outreach_reply) + '</div>' +
+      '<div class="action-row">' +
+        (sl.source_url
+          ? '<a class="btn-gmail" href="' + escapeHtml(sl.source_url) + '" target="_blank" rel="noopener">↗ Open Public Thread</a>'
+          : '') +
+        '<span class="copy-inline-wrap">' +
+          '<button type="button" class="btn-mailto" onclick="copySwitchReply(' + idx + ', this)">📋 Copy Reply</button>' +
+          '<span class="copy-status-tip" role="status"></span>' +
+        '</span>' +
+      '</div>' +
+      '<div class="locked-outreach-pill">' +
+        '<span>🔒 <strong>X/LinkedIn DM</strong> &amp; <strong>3-Sentence Cold Email</strong> drafts locked</span>' +
+        '<button type="button" class="btn-mailto" style="padding:5px 10px;font-size:11.5px;color:var(--obsidian);" onclick="openUnlockModal(\'leads\')">Unlock 3-Angle Pack →</button>' +
+      '</div>';
+  } else {
+    outreachSection =
+      '<div class="channel-tabs">' +
+        '<button type="button" class="channel-tab active" onclick="switchLeadChannel(' + idx + ', \'reply\', this)">💬 Public Reply</button>' +
+        '<button type="button" class="channel-tab" onclick="switchLeadChannel(' + idx + ', \'dm\', this)">✉️ DM Opener</button>' +
+        '<button type="button" class="channel-tab" onclick="switchLeadChannel(' + idx + ', \'email\', this)">📧 Cold Email</button>' +
+      '</div>' +
+      '<div class="channel-pane active" id="leadCh_' + idx + '_reply">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px;flex-wrap:wrap;">' +
+          '<span class="badge-draft mono">' + escapeHtml(replyTag) + ' • Editable</span>' +
+          '<span class="mono" style="font-size:10.5px;color:var(--muted);">Peer-helpful public reply</span>' +
+        '</div>' +
+        '<div class="email-draft" id="switchReply_' + idx + '" contenteditable="true" spellcheck="false">' + escapeHtml(sl.outreach_reply) + '</div>' +
+        '<div class="action-row">' +
+          (sl.source_url
+            ? '<a class="btn-gmail" href="' + escapeHtml(sl.source_url) + '" target="_blank" rel="noopener">↗ Open Public Thread</a>'
+            : '') +
+          '<span class="copy-inline-wrap">' +
+            '<button type="button" class="btn-mailto" onclick="copySwitchReply(' + idx + ', this)">📋 Copy Reply</button>' +
+            '<span class="copy-status-tip" role="status"></span>' +
+          '</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="channel-pane" id="leadCh_' + idx + '_dm">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px;flex-wrap:wrap;">' +
+          '<span class="badge-draft mono">X / LinkedIn DM Opener • Editable</span>' +
+          '<span class="mono" style="font-size:10.5px;color:var(--muted);">Short direct opener</span>' +
+        '</div>' +
+        '<div class="email-draft" id="switchDm_' + idx + '" contenteditable="true" spellcheck="false">' + escapeHtml(sl.dm_draft || "") + '</div>' +
+        '<div class="action-row">' +
+          '<span class="copy-inline-wrap">' +
+            '<button type="button" class="btn-gmail" onclick="copySwitchDm(' + idx + ', this)">📋 Copy DM Opener</button>' +
+            '<span class="copy-status-tip" role="status"></span>' +
+          '</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="channel-pane" id="leadCh_' + idx + '_email">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px;flex-wrap:wrap;">' +
+          '<span class="mono" style="font-size:11px;color:var(--muted);">Subject: <strong style="color:var(--obsidian);">' + escapeHtml(sl.cold_email_subject || "") + '</strong></span>' +
+          '<span class="badge-draft mono">3-Sentence Cold Email</span>' +
+        '</div>' +
+        '<div class="email-draft" id="switchEmail_' + idx + '" contenteditable="true" spellcheck="false">' + escapeHtml(sl.cold_email_body || "") + '</div>' +
+        '<div class="action-row">' +
+          '<button type="button" class="btn-gmail" onclick="openSwitchEmailGmail(' + idx + ')">✉️ Draft in Gmail ↗</button>' +
+          '<span class="copy-inline-wrap">' +
+            '<button type="button" class="btn-mailto" onclick="copySwitchEmail(' + idx + ', this)">📋 Copy Cold Email</button>' +
+            '<span class="copy-status-tip" role="status"></span>' +
+          '</span>' +
+        '</div>' +
+      '</div>';
+  }
+
   return '<div class="lead-card">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">' +
       '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">' +
@@ -1833,20 +2060,7 @@ function renderSwitchLeadCard(sl, idx) {
         : escapeHtml(sl.thread_title)) +
     '</div>' +
     '<div class="pain-quote-box"><strong class="mono" style="font-size:10.5px;text-transform:uppercase;">Observed Buyer Pain Quote:</strong><br>&ldquo;' + escapeHtml(sl.pain_snippet) + '&rdquo;</div>' +
-    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px;flex-wrap:wrap;">' +
-      '<span class="badge-draft mono">' + escapeHtml(replyTag) + ' • Editable</span>' +
-      '<span class="mono" style="font-size:10.5px;color:var(--muted);">Non-spammy founder reply</span>' +
-    '</div>' +
-    '<div class="email-draft" id="switchReply_' + idx + '" contenteditable="true" spellcheck="false">' + escapeHtml(sl.outreach_reply) + '</div>' +
-    '<div class="action-row">' +
-      (sl.source_url
-        ? '<a class="btn-gmail" href="' + escapeHtml(sl.source_url) + '" target="_blank" rel="noopener">↗ Open Public Thread</a>'
-        : '') +
-      '<span class="copy-inline-wrap">' +
-        '<button type="button" class="btn-mailto" onclick="copySwitchReply(' + idx + ', this)">📋 Copy Reply</button>' +
-        '<span class="copy-status-tip" role="status"></span>' +
-      '</span>' +
-    '</div>' +
+    outreachSection +
   '</div>';
 }
 
@@ -2000,10 +2214,60 @@ function renderDashboard(d) {
       '</div>';
   }
 
+  // 5. "Why We Beat Them" Comparison Copy Block (locked teaser for free users, full + 1-click Copy when unlocked)
+  var cc = d.comparison_copy || {};
+  var ccLocked = !unlocked || !!d.comparison_copy_locked || !!cc.locked;
+  var ccAdvHtml = (cc.advantages || []).map(function(adv, idx) {
+    var gcPill = adv.grounded_competitor
+      ? ' <span class="badge-observed mono" style="margin-top:0;margin-left:6px;">vs. ' + escapeHtml(adv.grounded_competitor) + '</span>'
+      : '';
+    return '<div class="comparison-point">' +
+      '<div style="font-weight:800;font-size:14.5px;color:var(--obsidian);margin-bottom:4px;">' + (idx + 1) + '. ' + escapeHtml(adv.title || "Advantage") + gcPill + '</div>' +
+      '<div style="font-size:13.5px;color:var(--text-secondary);">' + escapeHtml(adv.detail || "") + '</div>' +
+    '</div>';
+  }).join("");
+  var ccObjHtml = (cc.objection_handlers || []).map(function(obj, idx) {
+    return '<div class="objection-card">' +
+      '<div style="font-weight:700;font-size:13.5px;color:var(--obsidian);margin-bottom:5px;">Objection #' + (idx + 1) + ': ' + escapeHtml(obj.objection || "") + '</div>' +
+      '<div style="font-size:13.5px;color:#065F46;font-weight:500;"><strong>Response:</strong> ' + escapeHtml(obj.response || "") + '</div>' +
+    '</div>';
+  }).join("");
+
+  var comparisonCopyInner =
+    '<div class="comparison-hero">' +
+      '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">' +
+        '<div style="flex:1;min-width:260px;">' +
+          '<div class="section-title mono" style="color:var(--emerald);margin-bottom:6px;">US VS. THEM HERO COMPARISON BLOCK</div>' +
+          '<h3 style="margin:0 0 6px;font-size:21px;color:var(--obsidian);letter-spacing:-0.02em;">' + escapeHtml(cc.hero_headline || ("Why teams switch to " + (d.startup_name || d.domain))) + '</h3>' +
+          '<p style="margin:0;font-size:14px;color:var(--text-secondary);">' + escapeHtml(cc.hero_subheadline || "") + '</p>' +
+        '</div>' +
+        (!ccLocked
+          ? ('<span class="copy-inline-wrap">' +
+               '<button type="button" class="cmd-btn" style="padding:9px 15px;font-size:12.5px;" onclick="copyComparisonCopyBlock(this)">📋 Copy Comparison Block</button>' +
+               '<span class="copy-status-tip" role="status"></span>' +
+             '</span>')
+          : '') +
+      '</div>' +
+      '<div class="prov-meta mono" style="margin-top:10px;">' + escapeHtml(cc.provenance_note || "Grounded strictly in observed competitor gaps (no invented metrics).") + '</div>' +
+    '</div>' +
+    '<div class="grid-2">' +
+      '<div><div class="section-title mono" style="margin-bottom:10px;">3-Point Advantage Summary (Grounded in Observed Gaps)</div>' + ccAdvHtml + '</div>' +
+      '<div><div class="section-title mono" style="margin-bottom:10px;">Top 3 Buyer Objection Handlers</div>' + ccObjHtml + '</div>' +
+    '</div>';
+
+  var comparisonCopyPaneHtml = ccLocked
+    ? ('<div class="teaser-blur" aria-hidden="true"><div class="teaser">' + comparisonCopyInner + '</div></div>' +
+       '<div class="unlock-cta-bar">' +
+         '<div><strong style="font-size:15px;color:var(--obsidian);">🔒 "Why We Beat Them" Comparison Landing &amp; Pitch Copy Locked</strong>' +
+         '<div style="font-size:13px;color:var(--text-secondary);">Unlock your hero comparison headline, 3 observed-gap advantages, top 3 buyer objection handlers &amp; 1-click Copy block.</div></div>' +
+         '<button type="button" class="cmd-btn" onclick="openUnlockModal(\'comparison_copy\')">🔓 Unlock Comparison Copy ($19 / $29mo) →</button>' +
+       '</div>')
+    : comparisonCopyInner;
+
   var teaserBanner = unlocked
     ? ''
     : '<div class="teaser-notice">' +
-        '<div><strong>Free 1-Competitor Teaser Active:</strong> Viewing Competitor #1, 1 verified pricing/positioning gap &amp; 2 preview Switch-Intent Leads in full. Competitors #2–#' + Math.max(comps.length, 4) + ', all 15 Switch-Intent Leads &amp; the 1-Page PDF Battlecard are locked.</div>' +
+        '<div><strong>Free 1-Competitor Teaser Active:</strong> Viewing Competitor #1, 1 verified pricing/positioning gap &amp; 2 preview Switch-Intent Leads in full. Competitors #2–#' + Math.max(comps.length, 4) + ', "Why We Beat Them" landing copy, 15 3-angle Switch-Intent Leads (Reply + DM + Cold Email CSV) &amp; the 1-Page PDF Battlecard are locked.</div>' +
         '<button type="button" class="cmd-btn" style="padding:8px 14px;font-size:12.5px;" onclick="openUnlockModal(\'banner\')">🔓 Unlock Full Dossier →</button>' +
       '</div>';
 
@@ -2020,13 +2284,14 @@ function renderDashboard(d) {
       '</div>' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;">' +
         '<button type="button" class="' + (unlocked ? 'cmd-btn' : 'btn-dl') + '" onclick="openBattlecard()">' + (unlocked ? '🖨️ 1-Page PDF Battlecard ↗' : '🔒 1-Page PDF Battlecard') + '</button>' +
-        '<button type="button" class="btn-dl" onclick="downloadSwitchLeadsCSV()">' + (unlocked ? '⬇ Export Switch Leads (.CSV)' : '🔒 Switch Leads (.CSV)') + '</button>' +
+        '<button type="button" class="btn-dl" onclick="downloadSwitchLeadsCSV()">' + (unlocked ? '⬇ Export 3-Angle Leads (.CSV)' : '🔒 Outreach Leads (.CSV)') + '</button>' +
         '<button type="button" class="btn-dl" onclick="downloadCSV()">' + (unlocked ? '⬇ Export Battlecard (.CSV)' : '🔒 Battlecard (.CSV)') + '</button>' +
       '</div>' +
     '</div>' +
     teaserBanner +
     '<div class="ws-tabs">' +
       '<button type="button" class="ws-tab active" onclick="switchWsTab(\'paneComps\', this)">🏢 Competitor Matrix (' + (unlocked ? comps.length : ('1/' + comps.length + ' Free')) + ')</button>' +
+      '<button type="button" class="ws-tab" onclick="switchWsTab(\'paneCopy\', this)">' + (ccLocked ? '🔒' : '⚡') + ' Why We Beat Them Copy</button>' +
       '<button type="button" class="ws-tab" onclick="switchWsTab(\'paneSwitch\', this)">🔥 Switch-Intent Leads (' + (unlocked ? totalSwitch : (visibleSwitch + '/' + Math.max(totalSwitch, 15) + ' Preview')) + ')</button>' +
       '<button type="button" class="ws-tab" onclick="switchWsTab(\'panePricing\', this)">📊 Verified Pricing Gap &amp; Strategy</button>' +
       '<button type="button" class="ws-tab" onclick="switchWsTab(\'paneLeads\', this)">✉️ Buyer Emails (' + (unlocked ? leads.length : ('1/' + leads.length)) + ')</button>' +
@@ -2035,10 +2300,16 @@ function renderDashboard(d) {
       '<div class="table-wrap"><table><thead><tr><th>Competitor</th><th>Pricing, Provenance &amp; Check Date</th><th>Core Strength</th><th>Exploitable Product Gap</th><th>Sales Displacement Wedge</th></tr></thead><tbody>' + openCompRows + '</tbody></table></div>' +
       lockedCompSection +
     '</div>' +
+    '<div id="paneCopy" class="tab-pane">' +
+      comparisonCopyPaneHtml +
+    '</div>' +
     '<div id="paneSwitch" class="tab-pane">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">' +
-        '<div class="mono" style="font-size:11.5px;color:var(--text-secondary);"><strong>Provenance:</strong> <span class="badge-observed">✓ OBSERVED THREAD</span> = Live public post URL &amp; verbatim pain quote &nbsp;|&nbsp; <span class="badge-draft">Drafted Reply</span> = Tailored non-spammy suggestion</div>' +
-        '<span class="mono" style="font-size:11px;color:var(--emerald);font-weight:700;">● ' + escapeHtml(swCacheNote) + '</span>' +
+        '<div class="mono" style="font-size:11.5px;color:var(--text-secondary);"><strong>Provenance:</strong> <span class="badge-observed">✓ OBSERVED THREAD</span> = Live public post URL &amp; verbatim pain quote &nbsp;|&nbsp; <span class="badge-draft">3-Angle Outreach</span> = Public Reply + DM + Cold Email</div>' +
+        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+          '<span class="mono" style="font-size:11px;color:var(--emerald);font-weight:700;">● ' + escapeHtml(swCacheNote) + '</span>' +
+          '<button type="button" class="btn-dl" style="padding:6px 12px;font-size:12px;" onclick="downloadSwitchLeadsCSV()">' + (unlocked ? '⬇ Download Outreach Pack (.CSV)' : '🔒 Download Outreach (.CSV)') + '</button>' +
+        '</div>' +
       '</div>' +
       openSwitchHtml +
       lockedSwitchSection +

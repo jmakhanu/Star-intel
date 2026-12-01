@@ -795,6 +795,131 @@ def _generate_template_reply(
     return f"{opener} {middle} {closer}"
 
 
+def _generate_template_outreach_pack(
+    lead: dict,
+    startup_name: str,
+    target_domain: str,
+    product_summary: str,
+    comp_map: dict,
+) -> dict:
+    """
+    Deterministically builds a 3-angle outreach pack for a switch-intent lead:
+      1. Public thread reply (`outreach_reply`) — peer-helpful, non-spammy
+      2. Direct message (`dm_draft`) — short X / LinkedIn DM opener
+      3. Cold email (`cold_email_subject` + `cold_email_body`) — subject + 3-sentence pitch
+         anchored strictly to the observed competitor pain point (no invented metrics)
+    """
+    comp_name = lead.get("competitor_targeted") or "that tool"
+    intent = lead.get("intent_type") or "Alternative Search"
+    platform = lead.get("source_platform") or "a public thread"
+    thread_title = (lead.get("thread_title") or "").strip()
+    pain_snippet = (lead.get("pain_snippet") or "").strip()
+    comp_meta = comp_map.get(comp_name.lower(), {})
+    wedge = (comp_meta.get("wedge") or "").strip()
+    gap = (comp_meta.get("gap") or "").strip()
+    edge = wedge or gap
+    brand_label = (startup_name or target_domain or "our team").strip()
+    product_ref = (
+        f"{brand_label} ({target_domain})"
+        if brand_label and target_domain and brand_label.lower() != target_domain.lower()
+        else (target_domain or brand_label)
+    )
+
+    public_reply = _generate_template_reply(
+        lead, startup_name, target_domain, product_summary, comp_map
+    )
+
+    # 2. Short X / LinkedIn DM opener
+    short_edge = (
+        edge[0].lower() + edge[1:] if len(edge) > 1 else edge
+    ).rstrip(".")
+    if short_edge:
+        dm_draft = (
+            f"Hey — saw your {platform} post about {comp_name}. "
+            f"We're building {product_ref} around {short_edge}; happy to send a quick side-by-side breakdown if you're still evaluating."
+        )
+    else:
+        dm_draft = (
+            f"Hey — caught your {platform} note on moving off {comp_name}. "
+            f"We built {product_ref} as a leaner alternative; happy to share a quick comparison doc if it's still on your radar."
+        )
+
+    # 3. Cold Email (subject + 3-sentence pitch anchored to the competitor pain point)
+    if intent == "Pricing Pain":
+        cold_subject = f"Saw your {comp_name} pricing note"
+        s1 = f"Saw your post on {platform} flagging pricing friction with {comp_name}."
+    elif intent == "Migration Intent":
+        cold_subject = f"Moving off {comp_name} cleanly"
+        s1 = f"Saw your {platform} thread about migrating away from {comp_name}."
+    elif intent == "Head-to-Head Eval":
+        cold_subject = f"Quick {comp_name} comparison note"
+        s1 = f"Noticed you're comparing alternatives to {comp_name} on {platform}."
+    else:
+        cold_subject = f"Alternative to {comp_name} ({brand_label})"
+        s1 = f"Saw your {platform} post looking for an alternative to {comp_name}."
+
+    pain_cue = thread_title[:95] if thread_title else pain_snippet[:95]
+    if short_edge:
+        s2 = f"We built {product_ref} specifically to address that exact bottleneck ({short_edge}) without the overhead teams run into on {comp_name}."
+    elif product_summary:
+        s2 = f"We built {product_ref} ({product_summary.split('.')[0].strip()}) to give teams dealing with \"{pain_cue}\" a cleaner path forward."
+    else:
+        s2 = f"We built {product_ref} to give teams dealing with \"{pain_cue}\" a simpler, drop-in path off {comp_name}."
+
+    s3 = f"Would it be useful if I sent a concise 1-page {brand_label} vs. {comp_name} breakdown tailored to your workflow?"
+    cold_body = f"{s1} {s2} {s3}"
+
+    return {
+        "outreach_reply": public_reply,
+        "dm_draft": dm_draft,
+        "cold_email_subject": cold_subject,
+        "cold_email_body": cold_body,
+    }
+
+
+def ensure_switch_leads_outreach_pack(
+    leads: list,
+    startup_name: str = "",
+    target_domain: str = "",
+    product_summary: str = "",
+    competitors: list | None = None,
+) -> list:
+    """
+    Ensures every switch-intent lead dict carries all 3 outreach channels
+    (`outreach_reply`, `dm_draft`, `cold_email_subject`, `cold_email_body`),
+    backfilling deterministically for older cached leads if needed.
+    """
+    if not isinstance(leads, list):
+        return []
+    comp_map = {}
+    for c in (competitors or []):
+        nc = _normalize_competitor(c)
+        if nc["name"]:
+            comp_map[nc["name"].lower()] = nc
+
+    for lead in leads:
+        if not isinstance(lead, dict) or lead.get("locked"):
+            continue
+        pack = _generate_template_outreach_pack(
+            lead,
+            startup_name=startup_name or target_domain,
+            target_domain=target_domain,
+            product_summary=product_summary,
+            comp_map=comp_map,
+        )
+        if not str(lead.get("outreach_reply") or "").strip():
+            lead["outreach_reply"] = pack["outreach_reply"]
+        if not str(lead.get("dm_draft") or "").strip():
+            lead["dm_draft"] = pack["dm_draft"]
+        if not str(lead.get("cold_email_subject") or "").strip():
+            lead["cold_email_subject"] = pack["cold_email_subject"]
+        if not str(lead.get("cold_email_body") or "").strip():
+            lead["cold_email_body"] = pack["cold_email_body"]
+        if not lead.get("reply_provenance"):
+            lead["reply_provenance"] = "template_draft"
+    return leads
+
+
 def _enrich_outreach_replies_llm(
     leads: list,
     startup_name: str,
@@ -802,11 +927,15 @@ def _enrich_outreach_replies_llm(
     product_summary: str,
     comp_map: dict,
 ) -> None:
-    """Batch-generate concise, non-spammy replies in 1 single LLM call with clean fallback."""
+    """Batch-generate 3-angle outreach packs in 1 single LLM call with clean template fallback."""
     for lead in leads:
-        lead["outreach_reply"] = _generate_template_reply(
+        pack = _generate_template_outreach_pack(
             lead, startup_name, target_domain, product_summary, comp_map
         )
+        lead["outreach_reply"] = pack["outreach_reply"]
+        lead["dm_draft"] = pack["dm_draft"]
+        lead["cold_email_subject"] = pack["cold_email_subject"]
+        lead["cold_email_body"] = pack["cold_email_body"]
         lead["reply_provenance"] = "template_draft"
 
     api_key = os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY")
@@ -834,28 +963,53 @@ def _enrich_outreach_replies_llm(
         )
 
     sys_prompt = (
-        f"You write ultra-concise, non-spammy community replies (Reddit / HN / StackExchange) "
+        f"You write ultra-concise, non-spammy 3-channel outreach packs "
         f"on behalf of {startup_name or target_domain} ({target_domain}).\n"
         f"Product summary: {product_summary or target_domain}.\n"
-        f"Rules:\n"
-        f"1. Each reply MUST be 2-3 sentences, under 55 words, candid and helpful (transparent founder tone, zero marketing buzzwords).\n"
-        f"2. Address the buyer's exact pain point from their snippet first.\n"
-        f"3. NEVER fabricate unverified prices, discounts, or specs not in the context.\n"
-        f"4. Return ONLY valid JSON object: {{\"replies\": {{\"sl_1\": \"...\", ...}}}} matching every input id."
+        f"For each input thread id, generate:\n"
+        f"- \"public_reply\": 2-3 sentences (<55 words), peer-helpful public comment (transparent founder tone, zero hype).\n"
+        f"- \"dm_draft\": Short 1-2 sentence X/LinkedIn DM opener referencing their thread & offering a comparison.\n"
+        f"- \"cold_email_subject\": Specific 4-6 word subject anchored to the competitor pain point.\n"
+        f"- \"cold_email_body\": Exactly 3 sentences anchored to the observed competitor pain point & our wedge.\n"
+        f"Strict rules: NEVER invent unverified metrics, prices, or discounts not in context.\n"
+        f"Return ONLY valid JSON: {{\"packs\": {{\"sl_1\": {{\"public_reply\": \"...\", \"dm_draft\": \"...\", \"cold_email_subject\": \"...\", \"cold_email_body\": \"...\"}}, ...}}}}."
     )
     user_prompt = json.dumps({"threads": compact_items}, ensure_ascii=False)
 
     try:
         resp = call_llm(sys_prompt, user_prompt)
-        replies_map = resp.get("replies") if isinstance(resp, dict) else None
-        if isinstance(replies_map, dict):
+        packs_map = (
+            (resp.get("packs") or resp.get("replies"))
+            if isinstance(resp, dict)
+            else None
+        )
+        if isinstance(packs_map, dict):
             for lead in leads:
-                gen = str(replies_map.get(lead["id"]) or "").strip()
-                if len(gen) >= 25:
-                    lead["outreach_reply"] = gen
+                item = packs_map.get(lead["id"])
+                if isinstance(item, dict):
+                    pub = str(item.get("public_reply") or item.get("outreach_reply") or "").strip()
+                    dm = str(item.get("dm_draft") or "").strip()
+                    esub = str(item.get("cold_email_subject") or "").strip()
+                    ebody = str(item.get("cold_email_body") or "").strip()
+                    used_ai = False
+                    if len(pub) >= 25:
+                        lead["outreach_reply"] = pub
+                        used_ai = True
+                    if len(dm) >= 20:
+                        lead["dm_draft"] = dm
+                        used_ai = True
+                    if len(esub) >= 5:
+                        lead["cold_email_subject"] = esub
+                    if len(ebody) >= 35:
+                        lead["cold_email_body"] = ebody
+                        used_ai = True
+                    if used_ai:
+                        lead["reply_provenance"] = "ai_draft"
+                elif isinstance(item, str) and len(item.strip()) >= 25:
+                    lead["outreach_reply"] = item.strip()
                     lead["reply_provenance"] = "ai_draft"
     except Exception as e:
-        print(f"[switch_leads] Batched reply LLM fallback used: {e}")
+        print(f"[switch_leads] Batched outreach LLM fallback used: {e}")
 
 
 def find_switch_intent_leads(
@@ -891,6 +1045,13 @@ def find_switch_intent_leads(
     if use_cache:
         cached_leads = get_cached_switch_leads(clean_dom, effective_date, db_file=target_db)
         if cached_leads is not None:
+            ensure_switch_leads_outreach_pack(
+                cached_leads,
+                startup_name=startup_name or clean_dom,
+                target_domain=clean_dom,
+                product_summary=product_summary,
+                competitors=competitors,
+            )
             observed_count = sum(
                 1 for item in cached_leads if item.get("provenance_status") == "observed"
             )
@@ -1000,9 +1161,13 @@ def find_switch_intent_leads(
         )
     else:
         for lead in final_leads:
-            lead["outreach_reply"] = _generate_template_reply(
+            pack = _generate_template_outreach_pack(
                 lead, startup_name or clean_dom, clean_dom, product_summary, comp_map
             )
+            lead["outreach_reply"] = pack["outreach_reply"]
+            lead["dm_draft"] = pack["dm_draft"]
+            lead["cold_email_subject"] = pack["cold_email_subject"]
+            lead["cold_email_body"] = pack["cold_email_body"]
             lead["reply_provenance"] = "template_draft"
 
     if final_leads:
