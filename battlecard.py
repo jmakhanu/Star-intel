@@ -971,29 +971,30 @@ def _receipt_mailto_href(contact_email: str, domain: str) -> str:
 def render_battlecard_locked_html(
     scan_summary: dict,
     scan_id: str,
-    onetime_url: str,
-    monthly_url: str,
+    onetime_url: str = "",
+    monthly_url: str = "",
     contact_email: str = "jmakhanuh@gmail.com",
 ) -> str:
+    import urllib.parse
     startup = _esc(scan_summary.get("startup_name") or scan_summary.get("domain") or "Your Startup")
     raw_domain = str(scan_summary.get("domain") or "")
     domain = _esc(raw_domain)
-    safe_contact = _esc((contact_email or "jmakhanuh@gmail.com").strip())
-    receipt_href = _esc(_receipt_mailto_href(contact_email, raw_domain))
+    email = (contact_email or "jmakhanuh@gmail.com").strip()
+    dom_suffix = f" — {raw_domain}" if raw_domain else ""
 
-    if _is_valid_http_url(onetime_url):
-        lbl1 = "Checkout $19 (PayPal / Card) →" if "paypal.com" in onetime_url.lower() else "Get Founder Pass ($19) →"
-        onetime_cta = f'<a class="plan-btn" href="{_esc(onetime_url)}" target="_blank" rel="noopener" onclick="trackCheckoutClick(\'Founder Pass $19\')">{lbl1}</a>'
-    else:
-        fb1 = _fallback_request_href(contact_email, "Founder Pass ($19 one-time)", raw_domain)
-        onetime_cta = f'<a class="plan-btn" href="{_esc(fb1)}" onclick="trackCheckoutClick(\'Founder Pass $19 (Direct Request)\')">✉️ Request Founder Pass ($19) →</a>'
+    dfy_href = (
+        f"mailto:{email}"
+        f"?subject={urllib.parse.quote(f'Star Intel DFY Competitor Wedge Pack ($400 • 48h){dom_suffix}')}"
+        f"&body={urllib.parse.quote(f'Hi,\n\nI would like to book the $400 Done-For-You Competitor Wedge Pack (48h Delivery) for {raw_domain or startup}.\n\nStartup Domain: {raw_domain}\nTop 2-4 Competitors (optional): \nTarget ICP / Buyer Role: \n\nPlease send kickoff details & invoice. Thanks!')}"
+    )
+    retainer_href = (
+        f"mailto:{email}"
+        f"?subject={urllib.parse.quote(f'Star Intel Monthly Switch Radar Retainer ($750/mo){dom_suffix}')}"
+        f"&body={urllib.parse.quote(f'Hi,\n\nI would like to book the $750/month Switch Radar Retainer for {raw_domain or startup}.\n\nStartup Domain: {raw_domain}\nTop Competitors to Monitor: \nTarget ICP / Buyer Role: \n\nPlease send kickoff details & next steps. Thanks!')}"
+    )
 
-    if _is_valid_http_url(monthly_url):
-        lbl2 = "Subscribe $29/mo (PayPal / Card) →" if "paypal.com" in monthly_url.lower() else "Start Growth Radar ($29/mo) →"
-        monthly_cta = f'<a class="plan-btn" href="{_esc(monthly_url)}" target="_blank" rel="noopener" onclick="trackCheckoutClick(\'Growth Radar $29/mo\')">{lbl2}</a>'
-    else:
-        fb2 = _fallback_request_href(contact_email, "Growth Radar ($29/mo)", raw_domain)
-        monthly_cta = f'<a class="plan-btn" href="{_esc(fb2)}" onclick="trackCheckoutClick(\'Growth Radar $29/mo (Direct Request)\')">✉️ Request Growth Radar ($29/mo) →</a>'
+    dfy_cta = f'<a class="plan-btn" href="{_esc(dfy_href)}" onclick="trackCheckoutClick(\'DFY Competitor Wedge Pack $400\')">✉️ Request $400 DFY Pack (48h) →</a>'
+    retainer_cta = f'<a class="plan-btn" href="{_esc(retainer_href)}" onclick="trackCheckoutClick(\'Monthly Switch Radar Retainer $750/mo\')">✉️ Book Retainer ($750/mo) →</a>'
 
     analytics_tag = get_analytics_tag()
 
@@ -1100,38 +1101,34 @@ def render_battlecard_locked_html(
 <body>
   <div class="gate-card">
     <span class="tag mono">LOCKED SALES BATTLECARD • #{_esc(scan_id)}</span>
-    <h1>Unlock {startup}'s 1-Page Printable Battlecard</h1>
+    <h1>Get {startup}'s 1-Page Executive Battlecard</h1>
     <p>
-      The full 4-competitor <strong>Us vs. Them</strong> print-ready PDF battlecard, copyable <strong>"Why We Beat Them"</strong> landing copy &amp; objection handlers, and all 15 live Switch-Intent Buyer Leads (with 3-angle Public Reply, DM &amp; Cold Email outreach pack + CSV export) for <code>{domain}</code> require an active Founder Pass or Growth Radar license key.
+      The full 4-competitor <strong>Us vs. Them</strong> print-ready PDF battlecard, <strong>"Why We Beat Them"</strong> landing comparison rewrite &amp; objection handlers, and 30 verified Switch-Intent Buyer Leads (with 3-angle Public Reply, DM &amp; Cold Email outreach CSV) for <code>{domain}</code> are included in our Done-For-You packs or unlocked with a client access key.
     </p>
 
     <div class="plan-grid">
-      <div class="plan-box">
-        <div>
-          <div class="mono" style="font-size:11px;font-weight:700;color:#6B7280;">ONE-TIME UNLOCK</div>
-          <div style="font-size:18px;font-weight:800;margin:4px 0;">Founder Pass · $19</div>
-          <div style="font-size:12px;color:#4B5563;">Full 4-competitor matrix, 15 Switch-Intent Leads &amp; 1-page PDF Battlecard.</div>
-        </div>
-        {onetime_cta}
-      </div>
       <div class="plan-box featured">
         <div>
-          <div class="mono" style="font-size:11px;font-weight:700;color:#059669;">MOST POPULAR</div>
-          <div style="font-size:18px;font-weight:800;margin:4px 0;">Growth Radar · $29/mo</div>
-          <div style="font-size:12px;color:#4B5563;">Unlimited full scans, daily switch-intent lead refresh &amp; battlecard exports.</div>
+          <div class="mono" style="font-size:11px;font-weight:700;color:#059669;">★ MOST POPULAR • 48H DELIVERY</div>
+          <div style="font-size:18px;font-weight:800;margin:4px 0;">DFY Wedge Pack · $400</div>
+          <div style="font-size:12px;color:#4B5563;">4-rival verified teardown, client-ready PDF battlecard, landing comparison rewrite &amp; 30 verified switch-intent leads CSV.</div>
         </div>
-        {monthly_cta}
+        {dfy_cta}
       </div>
-    </div>
-
-    <div style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:10px;padding:11px 13px;font-size:12px;color:#374151;line-height:1.5;margin-bottom:16px;">
-      <strong>How PayPal license delivery works:</strong> After completing PayPal checkout, your license key is delivered to your email (or sent right away when you forward your PayPal receipt to <a href="{receipt_href}" style="color:#059669;font-weight:700;">{safe_contact}</a>). Paste your key below to unlock Competitors #2–#4, all 15 switch-intent leads, and the printable battlecard immediately.
+      <div class="plan-box">
+        <div>
+          <div class="mono" style="font-size:11px;font-weight:700;color:#6B7280;">ONGOING GTM INTEL</div>
+          <div style="font-size:18px;font-weight:800;margin:4px 0;">Monthly Retainer · $750/mo</div>
+          <div style="font-size:12px;color:#4B5563;">Continuous rival pricing alerts, 30+ fresh verified switch-intent leads every month &amp; refreshed battlecards.</div>
+        </div>
+        {retainer_cta}
+      </div>
     </div>
 
     <div style="border-top:1px solid #E5E7EB;padding-top:14px;">
-      <label for="gateLicenseInput" class="mono" style="font-size:11px;font-weight:700;color:#374151;">ALREADY HAVE A LICENSE KEY?</label>
+      <label for="gateLicenseInput" class="mono" style="font-size:11px;font-weight:700;color:#6B7280;">HAVE A CLIENT ACCESS KEY? ENTER KEY</label>
       <div class="key-row">
-        <input id="gateLicenseInput" class="key-input" type="text" placeholder="Enter your Star Intel license key..." autofocus />
+        <input id="gateLicenseInput" class="key-input" type="text" placeholder="Enter client access key..." />
         <button type="button" class="key-btn" onclick="verifyGateKey()">Unlock →</button>
       </div>
       <div id="gateErr" class="err"></div>

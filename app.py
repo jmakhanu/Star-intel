@@ -118,6 +118,20 @@ def _build_dfy_mailto(domain: str = "") -> str:
     return f"mailto:{email}?subject={su}&body={body}"
 
 
+def _build_retainer_mailto(domain: str = "") -> str:
+    email = get_contact_email()
+    dom_suffix = f" — {domain}" if domain else ""
+    su = urllib.parse.quote(f"Star Intel Monthly Switch Radar Retainer ($750/mo){dom_suffix}")
+    body = urllib.parse.quote(
+        "Hi,\n\nI'd like to book the $750/month Switch Radar Retainer (Ongoing GTM Intel).\n\n"
+        f"Startup Domain: {domain}\n"
+        "Top Competitors to Monitor: \n"
+        "Target ICP / Buyer Role: \n\n"
+        "Please send kickoff details & next steps. Thanks!"
+    )
+    return f"mailto:{email}?subject={su}&body={body}"
+
+
 def get_analytics_tag() -> str:
     """
     Returns a clean, privacy-friendly analytics script tag when ANALYTICS_SCRIPT_SRC is configured.
@@ -859,9 +873,9 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
                     "verification_status": c.get("verification_status", "unverified"),
                     "pricing_source": "",
                     "check_date": c.get("check_date") or gated.get("check_date", ""),
-                    "core_product_strength": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to reveal full product breakdown.",
-                    "exploitable_product_gap": "Unlock to expose verified competitive blind spots and buyer friction.",
-                    "sales_displacement_wedge": "Unlock to reveal displacement talk tracks and trap-setting questions.",
+                    "core_product_strength": "Book the Done-For-You Competitor Wedge Pack ($400) or enter your client access key to reveal full product breakdown.",
+                    "exploitable_product_gap": "Unlock with your DFY pack or client access key to expose verified competitive blind spots and buyer friction.",
+                    "sales_displacement_wedge": "Unlock with your DFY pack or client access key to reveal displacement talk tracks and trap-setting questions.",
                 }
             )
     gated["competitor_matrix"] = teaser_comps
@@ -870,7 +884,7 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
     if isinstance(p_strat, dict):
         p_strat["market_pricing_benchmark_locked"] = True
         p_strat["market_pricing_benchmark"] = (
-            "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to view the full category pricing benchmark."
+            "Book the Done-For-You Competitor Wedge Pack ($400) or enter your client access key to view the full category pricing benchmark."
         )
 
     full_leads = gated.get("switch_leads") or []
@@ -882,9 +896,9 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
             item = dict(lead)
             item["locked"] = False
             item["outreach_pack_locked"] = True
-            item["dm_draft"] = "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to reveal the Direct Message draft."
-            item["cold_email_subject"] = "Locked — Unlock to view cold email subject"
-            item["cold_email_body"] = "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to reveal the 3-sentence cold email pitch."
+            item["dm_draft"] = "Book the Done-For-You Pack ($400) or enter your client access key to reveal the Direct Message draft."
+            item["cold_email_subject"] = "Locked — Client access required to view cold email subject"
+            item["cold_email_body"] = "Book the Done-For-You Pack ($400) or enter your client access key to reveal the 3-sentence cold email pitch."
             teaser_leads.append(item)
         else:
             teaser_leads.append(
@@ -919,39 +933,39 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
     gated["comparison_copy"] = {
         "locked": True,
         "hero_headline": f"Why teams switch from {top_rival_name} to {startup_label}",
-        "hero_subheadline": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to reveal your ready-to-paste Us vs. Them hero block, 3 observed-gap advantages & top 3 buyer objection handlers.",
+        "hero_subheadline": "Book the Done-For-You Competitor Wedge Pack ($400) or enter your client access key to reveal your ready-to-paste Us vs. Them hero block, 3 observed-gap advantages & top 3 buyer objection handlers.",
         "advantages": [
             {
                 "title": f"Solve {top_rival_name}'s observed workflow friction",
-                "detail": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to copy the full gap-grounded positioning point.",
+                "detail": "Book the Done-For-You Pack ($400) or enter your client access key to copy the full gap-grounded positioning point.",
                 "grounded_competitor": top_rival_name,
             },
             {
                 "title": "Eliminate rival pricing & packaging bloat",
-                "detail": "Unlock to reveal the full observed-gap advantage summary.",
+                "detail": "Unlock with your DFY pack or client access key to reveal the full observed-gap advantage summary.",
                 "grounded_competitor": "",
             },
             {
                 "title": "Win head-to-head displacement evaluations",
-                "detail": "Unlock to reveal the full observed-gap advantage summary.",
+                "detail": "Unlock with your DFY pack or client access key to reveal the full observed-gap advantage summary.",
                 "grounded_competitor": "",
             },
         ],
         "objection_handlers": [
             {
                 "objection": f"\"We already run on {top_rival_name} — why switch now?\"",
-                "response": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to copy all 3 grounded buyer objection handlers.",
+                "response": "Book the Done-For-You Pack ($400) or enter your client access key to copy all 3 grounded buyer objection handlers.",
             },
             {
                 "objection": "\"How does your pricing compare to category incumbents?\"",
-                "response": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to copy all 3 grounded buyer objection handlers.",
+                "response": "Book the Done-For-You Pack ($400) or enter your client access key to copy all 3 grounded buyer objection handlers.",
             },
             {
                 "objection": "\"Can your team support our core workflow cleanly?\"",
-                "response": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to copy all 3 grounded buyer objection handlers.",
+                "response": "Book the Done-For-You Pack ($400) or enter your client access key to copy all 3 grounded buyer objection handlers.",
             },
         ],
-        "provenance_note": "Locked preview — full copy grounded strictly in observed competitor gaps unlocks on activation.",
+        "provenance_note": "Locked preview — full copy grounded strictly in observed competitor gaps unlocks with your DFY pack or client access key.",
     }
 
     full_prospects = gated.get("customer_prospects") or []
@@ -975,7 +989,7 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
                     "check_date": p.get("check_date") or gated.get("check_date", ""),
                     "buying_trigger": "Unlock to view verified buying trigger and personalized founder email.",
                     "email_subject": "Locked outbound subject",
-                    "email_body": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to access all target buyer emails.",
+                    "email_body": "Book the Done-For-You Pack ($400) or enter your client access key to access all target buyer emails.",
                 }
             )
     gated["customer_prospects"] = teaser_prospects
@@ -985,14 +999,14 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
         {
             "locked": True,
             "growth_channel": pl.get("growth_channel", "Growth Channel") if isinstance(pl, dict) else "Growth Channel",
-            "tactical_action": "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to reveal this tactical growth playbook.",
+            "tactical_action": "Book the Done-For-You Pack ($400) or enter your client access key to reveal this tactical growth playbook.",
             "expected_roi": "Locked",
         }
         for pl in full_plays
     ]
     gated["red_team_cso_verdict_locked"] = True
     gated["red_team_cso_verdict"] = (
-        "Unlock Founder Pass ($19) or Growth Radar ($29/mo) to read the Red-Team Chief Strategy Officer verdict."
+        "Book the Done-For-You Pack ($400) or enter your client access key to read the Red-Team Chief Strategy Officer verdict."
     )
 
     gated["teaser_summary"] = {
@@ -1151,60 +1165,19 @@ class StarIntelHandler(BaseHTTPRequestHandler):
         with open(TEMPLATE_PATH, "r", encoding="utf-8") as tf:
             tpl = tf.read()
 
-        onetime_url = get_checkout_onetime_url()
-        monthly_url = get_checkout_monthly_url()
         contact_email = get_contact_email()
-        receipt_href = _build_receipt_mailto()
         dfy_href = _build_dfy_mailto()
-
-        onetime_is_paypal = "paypal.com" in onetime_url.lower()
-        monthly_is_paypal = "paypal.com" in monthly_url.lower()
-
-        onetime_href = onetime_url or _build_fallback_mailto("Founder Pass ($19 one-time)")
-        monthly_href = monthly_url or _build_fallback_mailto("Growth Radar ($29/mo)")
-        onetime_target = ' target="_blank" rel="noopener"' if onetime_url else ""
-        monthly_target = ' target="_blank" rel="noopener"' if monthly_url else ""
-        if onetime_is_paypal:
-            onetime_label = "Checkout $19 (PayPal / Card) →"
-            onetime_footer_label = "Founder Pass $19 (PayPal) →"
-        elif onetime_url:
-            onetime_label = "Buy Founder Pass ($19) →"
-            onetime_footer_label = "Founder Pass ($19) →"
-        else:
-            onetime_label = "✉️ Request Founder Pass ($19) →"
-            onetime_footer_label = "✉️ Request Founder Pass ($19) →"
-
-        if monthly_is_paypal:
-            monthly_label = "Subscribe $29/mo (PayPal / Card) →"
-            monthly_footer_label = "Growth Radar $29/mo (PayPal) →"
-        elif monthly_url:
-            monthly_label = "Start Growth Radar ($29/mo) →"
-            monthly_footer_label = "Growth Radar ($29/mo) →"
-        else:
-            monthly_label = "✉️ Request Growth Radar ($29/mo) →"
-            monthly_footer_label = "✉️ Request Growth Radar ($29/mo) →"
+        retainer_href = _build_retainer_mailto()
 
         checkout_cfg = {
-            "onetimeUrl": onetime_url,
-            "monthlyUrl": monthly_url,
-            "onetimeConfigured": bool(onetime_url),
-            "monthlyConfigured": bool(monthly_url),
             "contactEmail": contact_email,
         }
 
         replacements = {
             "{{ANALYTICS_SCRIPT}}": get_analytics_tag(),
-            "{{CHECKOUT_ONETIME_HREF}}": html.escape(onetime_href, quote=True),
-            "{{CHECKOUT_MONTHLY_HREF}}": html.escape(monthly_href, quote=True),
-            "{{CHECKOUT_ONETIME_TARGET}}": onetime_target,
-            "{{CHECKOUT_MONTHLY_TARGET}}": monthly_target,
-            "{{CHECKOUT_ONETIME_LABEL}}": html.escape(onetime_label),
-            "{{CHECKOUT_MONTHLY_LABEL}}": html.escape(monthly_label),
-            "{{CHECKOUT_ONETIME_FOOTER_LABEL}}": html.escape(onetime_footer_label),
-            "{{CHECKOUT_MONTHLY_FOOTER_LABEL}}": html.escape(monthly_footer_label),
             "{{CONTACT_EMAIL}}": html.escape(contact_email),
-            "{{RECEIPT_MAILTO_HREF}}": html.escape(receipt_href, quote=True),
             "{{DFY_MAILTO_HREF}}": html.escape(dfy_href, quote=True),
+            "{{RETAINER_MAILTO_HREF}}": html.escape(retainer_href, quote=True),
             "__CHECKOUT_CONFIG_JSON__": json.dumps(checkout_cfg),
         }
         for k, v in replacements.items():
@@ -1480,7 +1453,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             if not lic and not client_unlocked:
                 self.send_json(
                     {
-                        "error": "Unlock required: Founder Pass ($19) or Growth Radar ($29/mo) license key needed to export leads CSV."
+                        "error": "Client access required: book a Done-For-You Competitor Wedge Pack ($400) or provide a valid client access key to export leads CSV."
                     },
                     403,
                 )
