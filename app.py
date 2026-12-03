@@ -1184,11 +1184,26 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             tpl = tpl.replace(k, v)
         return tpl.encode("utf-8")
 
+    def _redirect_admin(self, auth_tok: str, extra_params: dict | None = None):
+        parts = [f"password={urllib.parse.quote(auth_tok, safe='')}"]
+        for k, v in (extra_params or {}).items():
+            if v is not None and str(v) != "":
+                parts.append(
+                    f"{urllib.parse.quote(str(k), safe='')}={urllib.parse.quote(str(v), safe='')}"
+                )
+        location = "/admin?" + "&".join(parts)
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self._send_security_headers()
+        self.end_headers()
+
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        route_path = parsed.path.rstrip("/") or "/"
         qs = urllib.parse.parse_qs(parsed.query)
 
-        if parsed.path == "/api/event":
+        if route_path == "/api/event":
             body = self._read_json_body()
             event_name = str(body.get("event_name") or body.get("event") or "").strip()
             if not event_name:
@@ -1207,12 +1222,12 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             self.send_json({"ok": True, "event": event_name}, 200)
             return
 
-        if parsed.path == "/api/unlock":
+        if route_path == "/api/unlock":
             body = self._read_json_body()
             self._handle_unlock(qs=qs, body=body)
             return
 
-        if parsed.path == "/admin/keys":
+        if route_path == "/admin/keys":
             body = self._read_json_body()
             ok, st_code, err_msg, auth_tok = self._check_admin_auth(qs=qs, body=body)
             if not ok:
@@ -1223,42 +1238,39 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             custom_key = str(body.get("custom_key") or "").strip()
             new_key = create_license_key(plan=plan, owner_email=owner_email, custom_key=custom_key)
             if "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or "").lower():
-                self.send_response(303)
-                self.send_header(
-                    "Location",
-                    f"/admin?token={urllib.parse.quote(auth_tok)}"
-                    f"&created={urllib.parse.quote(new_key)}"
-                    f"&plan={urllib.parse.quote(plan)}"
-                    f"&buyer={urllib.parse.quote(owner_email)}",
+                self._redirect_admin(
+                    auth_tok,
+                    {
+                        "created": new_key,
+                        "plan": plan,
+                        "buyer": owner_email,
+                    },
                 )
-                self.end_headers()
                 return
             self.send_json({"ok": True, "license_key": new_key, "plan": plan, "owner_email": owner_email}, 200)
             return
 
-        if parsed.path == "/admin/unlock-scan":
+        if route_path == "/admin/unlock-scan":
             body = self._read_json_body()
             ok, st_code, err_msg, auth_tok = self._check_admin_auth(qs=qs, body=body)
             if not ok:
                 self.send_json({"error": err_msg}, st_code)
                 return
+            is_form = "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or "").lower()
             scan_id = str(body.get("scan_id") or qs.get("scan_id", [""])[0] or "").strip()
             action = str(body.get("action") or qs.get("action", ["unlock"])[0] or "unlock").strip().lower()
             plan = str(body.get("plan") or qs.get("plan", ["DFY Client Pack"])[0] or "DFY Client Pack").strip()
             do_unlock = action != "lock"
             if not scan_id:
+                if is_form:
+                    self._redirect_admin(auth_tok, {"admin_err": "scan_id is required."})
+                    return
                 self.send_json({"error": "scan_id is required."}, 400)
                 return
             updated = set_scan_client_unlock(scan_id, unlocked=do_unlock, plan=plan)
             if not updated:
-                if "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or "").lower():
-                    self.send_response(303)
-                    self.send_header(
-                        "Location",
-                        f"/admin?token={urllib.parse.quote(auth_tok)}"
-                        f"&admin_err={urllib.parse.quote(f'Scan ID not found: {scan_id}')}",
-                    )
-                    self.end_headers()
+                if is_form:
+                    self._redirect_admin(auth_tok, {"admin_err": f"Scan ID not found: {scan_id}"})
                     return
                 self.send_json({"error": f"Scan not found: {scan_id}"}, 404)
                 return
@@ -1269,15 +1281,9 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 "ADMIN_CLIENT_UNLOCK" if do_unlock else "ADMIN_CLIENT_LOCK",
                 ip_addr,
             )
-            if "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or "").lower():
+            if is_form:
                 q_param = "unlocked_scan" if do_unlock else "locked_scan"
-                self.send_response(303)
-                self.send_header(
-                    "Location",
-                    f"/admin?token={urllib.parse.quote(auth_tok)}"
-                    f"&{q_param}={urllib.parse.quote(scan_id)}",
-                )
-                self.end_headers()
+                self._redirect_admin(auth_tok, {q_param: scan_id})
                 return
             self.send_json(
                 {
@@ -1293,19 +1299,29 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if parsed.path == "/admin/expand-leads":
+        if route_path == "/admin/expand-leads":
             body = self._read_json_body()
             ok, st_code, err_msg, auth_tok = self._check_admin_auth(qs=qs, body=body)
             if not ok:
                 self.send_json({"error": err_msg}, st_code)
                 return
+            is_form = "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or "").lower()
             scan_id = str(body.get("scan_id") or qs.get("scan_id", [""])[0] or "").strip()
+            if not scan_id:
+                if is_form:
+                    self._redirect_admin(auth_tok, {"admin_err": "scan_id is required."})
+                    return
+                self.send_json({"error": "scan_id is required."}, 400)
+                return
             try:
                 max_leads = max(1, min(int(body.get("max_leads") or qs.get("max_leads", ["30"])[0] or 30), 30))
             except (TypeError, ValueError):
                 max_leads = 30
             saved, is_cl_unlocked, cl_plan = get_scan_record_with_meta(scan_id)
             if not saved:
+                if is_form:
+                    self._redirect_admin(auth_tok, {"admin_err": f"Scan ID not found: {scan_id}"})
+                    return
                 self.send_json({"error": f"Scan not found: {scan_id}"}, 404)
                 return
             sw_res = find_switch_intent_leads(
@@ -1327,15 +1343,14 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 "max_leads": sw_res.get("max_leads", max_leads),
             }
             save_scan_record(scan_id, saved)
-            if "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or "").lower():
-                self.send_response(303)
-                self.send_header(
-                    "Location",
-                    f"/admin?token={urllib.parse.quote(auth_tok)}"
-                    f"&expanded_scan={urllib.parse.quote(scan_id)}"
-                    f"&lead_count={len(sw_res['leads'])}",
+            if is_form:
+                self._redirect_admin(
+                    auth_tok,
+                    {
+                        "expanded_scan": scan_id,
+                        "lead_count": len(sw_res["leads"]),
+                    },
                 )
-                self.end_headers()
                 return
             self.send_json(
                 {
@@ -1426,9 +1441,10 @@ class StarIntelHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        route_path = parsed.path.rstrip("/") or "/"
         qs = urllib.parse.parse_qs(parsed.query)
 
-        if parsed.path in ("/", "/index.html"):
+        if route_path in ("/", "/index.html"):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
@@ -1658,7 +1674,45 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True, "email": email, "domain": domain}, 200)
                 return
 
-        if parsed.path == "/admin":
+        if route_path in ("/admin/unlock-scan", "/admin/expand-leads", "/admin/keys"):
+            ok, _, _, auth_tok = self._check_admin_auth(qs=qs)
+            if ok:
+                self._redirect_admin(
+                    auth_tok,
+                    {
+                        "admin_err": f"{route_path} requires a POST request. Use the dashboard buttons below."
+                    },
+                )
+                return
+            if "application/json" in (self.headers.get("Accept") or "").lower():
+                self.send_json(
+                    {
+                        "error": f"Method Not Allowed: {route_path} requires an authenticated POST request from /admin."
+                    },
+                    405,
+                    extra_headers=[("Allow", "POST")],
+                )
+                return
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self._send_security_headers()
+            self.end_headers()
+            msg_html = (
+                "<!DOCTYPE html><html><head><meta charset='utf-8'><title>POST Required — Star Intel Admin</title></head>"
+                "<body style='font-family:system-ui,sans-serif;max-width:560px;margin:60px auto;padding:24px;color:#111827;'>"
+                "<h2 style='margin:0 0 10px;'>Method Not Allowed (POST Required)</h2>"
+                f"<p style='color:#4B5563;line-height:1.5;'><code>{html.escape(route_path)}</code> only accepts authenticated "
+                "<code>POST</code> requests submitted from the Star Intel Admin dashboard.</p>"
+                "<p><a href='/admin' style='display:inline-block;background:#059669;color:#fff;padding:10px 16px;"
+                "border-radius:8px;text-decoration:none;font-weight:700;'>← Return to /admin</a></p>"
+                "</body></html>"
+            )
+            self.wfile.write(msg_html.encode("utf-8"))
+            return
+
+        if route_path == "/admin":
             ok, st_code, err_msg, auth_tok = self._check_admin_auth(qs=qs)
             if not ok:
                 self.send_response(st_code)
@@ -1882,8 +1936,8 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                         f"background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;'>✓ CLIENT UNLOCKED ({html.escape(s_plan or 'DFY')})</span>"
                     )
                     unlock_form = (
-                        f"<form method='POST' action='/admin/unlock-scan' style='display:inline;margin:0;'>"
-                        f"<input type='hidden' name='token' value='{html.escape(auth_tok, quote=True)}' />"
+                        f"<form method='POST' action='/admin/unlock-scan' data-admin-ajax='1' data-busy-label='Re-locking...' style='display:inline;margin:0;'>"
+                        f"<input type='hidden' name='password' value='{html.escape(auth_tok, quote=True)}' />"
                         f"<input type='hidden' name='scan_id' value='{html.escape(s_id, quote=True)}' />"
                         f"<input type='hidden' name='action' value='lock' />"
                         f"<button type='submit' class='copy-btn-sm' title='Re-lock public access'>🔒 Re-Lock</button>"
@@ -1902,8 +1956,8 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                         "background:#F3F4F6;color:#4B5563;border:1px solid #D1D5DB;'>🔒 Gated Teaser</span>"
                     )
                     unlock_form = (
-                        f"<form method='POST' action='/admin/unlock-scan' style='display:inline;margin:0;'>"
-                        f"<input type='hidden' name='token' value='{html.escape(auth_tok, quote=True)}' />"
+                        f"<form method='POST' action='/admin/unlock-scan' data-admin-ajax='1' data-busy-label='Unlocking...' style='display:inline;margin:0;'>"
+                        f"<input type='hidden' name='password' value='{html.escape(auth_tok, quote=True)}' />"
                         f"<input type='hidden' name='scan_id' value='{html.escape(s_id, quote=True)}' />"
                         f"<input type='hidden' name='action' value='unlock' />"
                         f"<input type='hidden' name='plan' value='DFY Client Pack' />"
@@ -1913,8 +1967,8 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                     delivery_links = ""
 
                 expand_form = (
-                    f"<form method='POST' action='/admin/expand-leads' style='display:inline;margin:0;'>"
-                    f"<input type='hidden' name='token' value='{html.escape(auth_tok, quote=True)}' />"
+                    f"<form method='POST' action='/admin/expand-leads' data-admin-ajax='1' data-busy-label='Refreshing 30...' style='display:inline;margin:0;'>"
+                    f"<input type='hidden' name='password' value='{html.escape(auth_tok, quote=True)}' />"
                     f"<input type='hidden' name='scan_id' value='{html.escape(s_id, quote=True)}' />"
                     f"<input type='hidden' name='max_leads' value='30' />"
                     f"<button type='submit' class='copy-btn-sm' title='Fetch up to 30 live switch-intent leads for concierge pack'>⚡ Refresh 30 Leads</button>"
@@ -1939,6 +1993,12 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 or "<tr><td colspan='5'>No saved scans yet. Run a scan to unlock or copy proof teasers.</td></tr>"
             )
             proof_teasers_json = json.dumps(proof_teasers_map).replace("</", "<\\/")
+            admin_token_json = (
+                json.dumps(auth_tok)
+                .replace("<", "\\u003c")
+                .replace(">", "\\u003e")
+                .replace("&", "\\u0026")
+            )
 
             u_rows = (
                 "".join(
@@ -2008,6 +2068,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             .ref-pill strong{{color:#059669;}}</style></head><body>
             <h1>🛰️ Star Intel — Founder Signups, License Keys &amp; Telemetry</h1>
             {created_banner}
+            <div id="adminAjaxError" style="display:none;background:#FFF1F2;border:1.5px solid #FECDD3;color:#BE123C;border-radius:12px;padding:14px 18px;margin-bottom:20px;font-weight:700;"></div>
             <section class="funnel-panel">
               <h2 style="margin:0 0 14px;font-size:18px;">📊 Visitor &amp; Funnel Activity</h2>
               <div class="stat-grid">
@@ -2050,8 +2111,8 @@ class StarIntelHandler(BaseHTTPRequestHandler):
               </div>
             </section>
             <h3>0. Mint New License Key &amp; 1-Click Client Unlock</h3>
-            <form class="mint-form" method="POST" action="/admin/keys">
-              <input type="hidden" name="token" value="{html.escape(auth_tok, quote=True)}" />
+            <form class="mint-form" method="POST" action="/admin/keys" data-admin-ajax="1" data-busy-label="Generating...">
+              <input type="hidden" name="password" value="{html.escape(auth_tok, quote=True)}" />
               <select name="plan">
                 <option value="Founder Pass">Founder Pass ($19 one-time)</option>
                 <option value="Growth Radar">Growth Radar ($29/mo)</option>
@@ -2061,8 +2122,8 @@ class StarIntelHandler(BaseHTTPRequestHandler):
               <input type="text" name="custom_key" placeholder="Custom key (blank = auto)" />
               <button type="submit">+ Generate License Key</button>
             </form>
-            <form class="mint-form" method="POST" action="/admin/unlock-scan">
-              <input type="hidden" name="token" value="{html.escape(auth_tok, quote=True)}" />
+            <form class="mint-form" method="POST" action="/admin/unlock-scan" data-admin-ajax="1" data-busy-label="Unlocking...">
+              <input type="hidden" name="password" value="{html.escape(auth_tok, quote=True)}" />
               <input type="hidden" name="action" value="unlock" />
               <input type="text" name="scan_id" placeholder="Enter scan_id (e.g. si_abc123...)" required style="min-width:240px;" />
               <input type="text" name="plan" value="DFY Client Pack" placeholder="Delivery label" />
@@ -2081,6 +2142,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             <table><thead><tr><th>Scanned Domain</th><th>User Email</th><th>Mode</th><th>Visitor IP</th><th>Timestamp</th></tr></thead><tbody>{s_rows}</tbody></table>
             <script>
             var PROOF_TEASERS = {proof_teasers_json};
+            var ADMIN_TOKEN = {admin_token_json};
             function flashLabel(btn, msg) {{
               var orig = btn.textContent;
               btn.textContent = msg;
@@ -2111,6 +2173,120 @@ class StarIntelHandler(BaseHTTPRequestHandler):
               if (!txt) return;
               writeText(txt, btn);
             }}
+            function isByteString(str) {{
+              for (var i = 0; i < str.length; i++) {{
+                if (str.charCodeAt(i) > 255) return false;
+              }}
+              return true;
+            }}
+            function showAdminInlineError(msg) {{
+              var box = document.getElementById('adminAjaxError');
+              if (!box) return;
+              box.textContent = '⚠ ' + msg;
+              box.style.display = 'block';
+              box.scrollIntoView({{ behavior: 'smooth', block: 'nearest' }});
+            }}
+            function buildAdminRedirectUrl(extraParams) {{
+              var params = new URLSearchParams();
+              if (ADMIN_TOKEN) {{
+                params.set('password', ADMIN_TOKEN);
+              }}
+              if (extraParams) {{
+                Object.keys(extraParams).forEach(function(k) {{
+                  var v = extraParams[k];
+                  if (v !== undefined && v !== null && String(v) !== '') {{
+                    params.set(k, String(v));
+                  }}
+                }});
+              }}
+              return '/admin?' + params.toString();
+            }}
+            function handleAdminAjaxForm(form, ev) {{
+              if (typeof window.fetch !== 'function' || typeof window.URLSearchParams !== 'function') {{
+                return true;
+              }}
+              ev.preventDefault();
+              var errBox = document.getElementById('adminAjaxError');
+              if (errBox) {{
+                errBox.style.display = 'none';
+              }}
+              var actionUrl = form.getAttribute('action') || '';
+              var btn = form.querySelector('button[type="submit"]');
+              var origText = btn ? btn.textContent : '';
+              var busyText = form.getAttribute('data-busy-label') || 'Working...';
+              if (btn) {{
+                btn.disabled = true;
+                btn.textContent = busyText;
+              }}
+              var payload = {{}};
+              var fd = new FormData(form);
+              fd.forEach(function(val, key) {{
+                payload[key] = String(val);
+              }});
+              if (ADMIN_TOKEN && !payload.password && !payload.token) {{
+                payload.password = ADMIN_TOKEN;
+              }}
+              var headers = {{
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+              }};
+              if (ADMIN_TOKEN && isByteString(ADMIN_TOKEN)) {{
+                headers['X-Admin-Token'] = ADMIN_TOKEN;
+              }}
+              fetch(actionUrl, {{
+                method: 'POST',
+                headers: headers,
+                body: JSON.stringify(payload),
+                credentials: 'same-origin'
+              }})
+                .then(function(res) {{
+                  return res.json().catch(function() {{
+                    return {{ ok: false, error: 'Unexpected server response (HTTP ' + res.status + ').' }};
+                  }}).then(function(data) {{
+                    return {{ status: res.status, ok: res.ok, data: data }};
+                  }});
+                }})
+                .then(function(result) {{
+                  var data = result.data || {{}};
+                  if (!result.ok || !data.ok) {{
+                    showAdminInlineError(data.error || ('Request failed (HTTP ' + result.status + ').'));
+                    if (btn) {{
+                      btn.disabled = false;
+                      btn.textContent = origText;
+                    }}
+                    return;
+                  }}
+                  var nextParams = {{}};
+                  if (actionUrl.indexOf('/admin/unlock-scan') === 0) {{
+                    if (data.client_unlocked) {{
+                      nextParams.unlocked_scan = data.scan_id || payload.scan_id || '';
+                    }} else {{
+                      nextParams.locked_scan = data.scan_id || payload.scan_id || '';
+                    }}
+                  }} else if (actionUrl.indexOf('/admin/expand-leads') === 0) {{
+                    nextParams.expanded_scan = data.scan_id || payload.scan_id || '';
+                    nextParams.lead_count = String(data.lead_count !== undefined ? data.lead_count : 0);
+                  }} else if (actionUrl.indexOf('/admin/keys') === 0) {{
+                    nextParams.created = data.license_key || '';
+                    nextParams.plan = data.plan || '';
+                    nextParams.buyer = data.owner_email || '';
+                  }}
+                  window.location.assign(buildAdminRedirectUrl(nextParams));
+                }})
+                .catch(function(err) {{
+                  showAdminInlineError('Network error: ' + (err && err.message ? err.message : String(err)));
+                  if (btn) {{
+                    btn.disabled = false;
+                    btn.textContent = origText;
+                  }}
+                }});
+              return false;
+            }}
+            document.querySelectorAll('form[data-admin-ajax="1"]').forEach(function(f) {{
+              f.addEventListener('submit', function(ev) {{
+                handleAdminAjaxForm(f, ev);
+              }});
+            }});
             </script>
             </body></html>"""
             self.send_response(200)
