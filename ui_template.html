@@ -869,18 +869,140 @@
     border-radius: 99px;
   }
   .pilot-wrap { max-width: 1220px; margin: 40px auto; padding: 0 24px; }
-  .pilot-card {
+  .pricing-showcase-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.15fr;
+    gap: 18px;
+    align-items: stretch;
+  }
+  @media (max-width: 980px) {
+    .pricing-showcase-grid { grid-template-columns: 1fr; }
+  }
+  .tier-card {
     background: var(--surface);
-    border: 1.5px solid var(--obsidian);
+    border: 1.5px solid var(--border-strong);
     border-radius: 18px;
-    padding: 28px;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 18px;
+    box-shadow: var(--shadow-sm);
+  }
+  .tier-card.featured {
+    border-color: var(--emerald);
+    background: linear-gradient(180deg, #F0FDF4 0%, #FFFFFF 100%);
+    box-shadow: var(--shadow-md);
+  }
+  .tier-card.dfy {
+    background: var(--obsidian);
+    border-color: var(--obsidian);
+    color: #FFFFFF;
+    box-shadow: var(--shadow-lg);
+  }
+  .tier-card.dfy .tier-sub { color: #D1D5DB; }
+  .tier-card.dfy .tier-list { color: #E5E7EB; }
+  .tier-card.dfy .tier-badge {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: rgba(52, 211, 153, 0.45);
+    color: #6EE7B7;
+  }
+  .tier-badge {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    color: var(--emerald);
+    background: var(--emerald-bg);
+    border: 1px solid var(--emerald-border);
+    padding: 3px 10px;
+    border-radius: 99px;
+    margin-bottom: 10px;
+  }
+  .tier-price-row {
+    font-size: 30px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    margin: 6px 0 4px;
+    line-height: 1.1;
+  }
+  .tier-price-unit {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .tier-card.dfy .tier-price-unit { color: #9CA3AF; }
+  .tier-sub {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin: 0 0 12px;
+    line-height: 1.5;
+  }
+  .tier-list {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    line-height: 1.6;
+  }
+  .tier-list li { margin-bottom: 5px; }
+  .tier-cta-btn {
+    display: block;
+    text-align: center;
+    padding: 12px 16px;
+    border-radius: 10px;
+    font-weight: 700;
+    font-size: 13.5px;
+    text-decoration: none;
+    cursor: pointer;
+    border: none;
+    transition: opacity 0.15s, transform 0.1s;
+  }
+  .tier-cta-btn:hover { opacity: 0.92; transform: translateY(-1px); }
+  .tier-cta-dark { background: var(--obsidian); color: #FFFFFF; }
+  .tier-cta-emerald { background: var(--emerald); color: #FFFFFF; }
+  .tier-cta-dfy { background: #10B981; color: #06281E; font-weight: 800; }
+  .pricing-foot-bar {
+    margin-top: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 18px;
     display: flex;
     justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
-    gap: 20px;
-    box-shadow: var(--shadow-md);
+    gap: 12px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
   }
+  .modal-dfy-strip {
+    background: var(--obsidian);
+    color: #FFFFFF;
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .modal-dfy-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #10B981;
+    color: #06281E;
+    font-weight: 800;
+    font-size: 12.5px;
+    padding: 9px 14px;
+    border-radius: 8px;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .modal-dfy-cta:hover { opacity: 0.92; }
 
   /* Native <dialog> Modal Styles (Modern Web Guidance compliant) */
   dialog.si-dialog {
@@ -1041,7 +1163,7 @@
         <button type="button" id="navUserBtn" class="user-pill" onclick="openAuthModal('login')">🔐 Sign In</button>
         <button type="button" id="navLogoutBtn" class="user-pill" style="display:none;color:var(--rose);" onclick="logoutUser()">Log Out</button>
         <button type="button" id="navUnlockBtn" class="btn-pilot-primary" onclick="openUnlockModal('nav')">
-          🔓 Unlock Full Access ($19 / $29mo) →
+          🔓 Pricing &amp; DFY Packs →
         </button>
       </div>
     </nav>
@@ -1130,11 +1252,11 @@
 
         <div class="preview-lead-box">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
-            <strong style="font-size:12.5px;color:var(--obsidian);">🔓 Founder Pass ($19) or Growth Radar ($29/mo)</strong>
-            <button type="button" class="pill-btn" onclick="openUnlockModal('hero')">Enter License Key</button>
+            <strong style="font-size:12.5px;color:var(--obsidian);">🔓 Self-Serve ($19 / $29mo) or $400 DFY Pack</strong>
+            <button type="button" class="pill-btn" onclick="openUnlockModal('hero')">Pricing / License Key</button>
           </div>
           <div class="mono" style="font-size:11px;color:var(--text-secondary);background:var(--bg);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
-            Unlocks Competitors #2–#4, all 15 Switch-Intent Buyer Leads, and the 1-Page Printable PDF Battlecard + copyable HTML "Us vs. Them" table.
+            Unlock Competitors #2–#4, 15–30 Switch-Intent Buyer Leads, "Why We Beat Them" copy &amp; 1-Page Printable PDF Battlecard—or order a 48h Done-For-You pack.
           </div>
         </div>
       </div>
@@ -1168,21 +1290,71 @@
   <div id="results"></div>
 
   <section class="pilot-wrap" id="pricing">
-    <div class="pilot-card">
-      <div style="max-width:660px;">
-        <div class="benefit-tag mono" style="margin-bottom:8px;">COMMERCIAL ACCESS • INSTANT LICENSE KEY UNLOCK</div>
-        <h2 style="margin:4px 0 8px;font-size:23px;color:var(--obsidian);">
-          Founder Pass <span style="color:var(--emerald);">$19 one-time</span> &nbsp;or&nbsp; Growth Radar <span style="color:var(--emerald);">$29/mo</span>
-        </h2>
-        <p style="margin:0;color:var(--text-secondary);font-size:14.5px;">
-          Every visitor runs a full scan free with zero login to inspect Competitor #1, 1 verified pricing gap, and 2 Switch-Intent Leads. Complete PayPal checkout to get your license key delivered to your email (or forward your PayPal receipt to <a href="{{RECEIPT_MAILTO_HREF}}" style="color:var(--emerald);font-weight:700;">{{CONTACT_EMAIL}}</a>), then paste it into Unlock to reveal Competitors #2–#4, all 15 switch-intent leads, and the printable battlecard immediately.
-        </p>
+    <div style="margin-bottom:18px;">
+      <div class="benefit-tag mono" style="margin-bottom:6px;">SELF-SERVE STUDIO &amp; DONE-FOR-YOU B2B TEARDOWNS</div>
+      <h2 style="margin:4px 0 6px;font-size:26px;letter-spacing:-0.02em;color:var(--obsidian);">
+        Run Free Scans Instantly — Unlock Self-Serve or Book a 48h Done-For-You Pack
+      </h2>
+      <p style="margin:0;color:var(--text-secondary);font-size:14.5px;max-width:780px;">
+        Start with a zero-login free scan (Competitor #1, 1 verified pricing gap &amp; 2 preview Switch-Intent Leads). Upgrade to instant self-serve access or have our team deliver an executive-ready competitive teardown &amp; 30-lead switch pack in 48 hours.
+      </p>
+    </div>
+
+    <div class="pricing-showcase-grid">
+      <div class="tier-card">
+        <div>
+          <span class="tier-badge mono" style="background:var(--surface-subtle);color:var(--text-secondary);border-color:var(--border-strong);">SELF-SERVE • ONE-TIME</span>
+          <h3 style="margin:0;font-size:18px;color:var(--obsidian);">Founder Pass</h3>
+          <div class="tier-price-row">$19 <span class="tier-price-unit">one-time</span></div>
+          <p class="tier-sub">Instant license key unlock for solo founders validating competitive positioning.</p>
+          <ul class="tier-list">
+            <li>All 4 Competitors with observed pricing links &amp; gaps</li>
+            <li>"Why We Beat Them" landing &amp; objection-handler copy</li>
+            <li>15 Switch-Intent Leads (Public Reply + DM + Cold Email)</li>
+            <li>1-Page Printable PDF Battlecard &amp; CSV exports</li>
+          </ul>
+        </div>
+        <a id="footerOnetimeLink" class="tier-cta-btn tier-cta-dark" href="{{CHECKOUT_ONETIME_HREF}}"{{CHECKOUT_ONETIME_TARGET}}>{{CHECKOUT_ONETIME_FOOTER_LABEL}}</a>
       </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-        <a id="footerOnetimeLink" class="btn-dl" href="{{CHECKOUT_ONETIME_HREF}}"{{CHECKOUT_ONETIME_TARGET}}>{{CHECKOUT_ONETIME_FOOTER_LABEL}}</a>
-        <a id="footerMonthlyLink" class="cmd-btn" href="{{CHECKOUT_MONTHLY_HREF}}"{{CHECKOUT_MONTHLY_TARGET}}>{{CHECKOUT_MONTHLY_FOOTER_LABEL}}</a>
-        <button type="button" class="btn-dl" onclick="openUnlockModal('footer')">🔑 Have a License Key?</button>
+
+      <div class="tier-card featured">
+        <div>
+          <span class="tier-badge mono">SELF-SERVE • MOST POPULAR</span>
+          <h3 style="margin:0;font-size:18px;color:var(--obsidian);">Growth Radar</h3>
+          <div class="tier-price-row">$29 <span class="tier-price-unit">/month</span></div>
+          <p class="tier-sub">Continuous competitive radar &amp; fresh buyer-intent pipelines for active GTM teams.</p>
+          <ul class="tier-list">
+            <li>Unlimited full domain teardowns &amp; battlecard exports</li>
+            <li>Daily refreshed 15 Switch-Intent 3-angle outreach packs</li>
+            <li>Copyable HTML &amp; Markdown "Us vs. Them" matrices</li>
+            <li>Authenticated CSV outreach &amp; competitor exports</li>
+          </ul>
+        </div>
+        <a id="footerMonthlyLink" class="tier-cta-btn tier-cta-emerald" href="{{CHECKOUT_MONTHLY_HREF}}"{{CHECKOUT_MONTHLY_TARGET}}>{{CHECKOUT_MONTHLY_FOOTER_LABEL}}</a>
       </div>
+
+      <div class="tier-card dfy" id="dfyPackCard">
+        <div>
+          <span class="tier-badge mono">FOR B2B GROWTH TEAMS • 48H DELIVERY</span>
+          <h3 style="margin:0;font-size:19px;color:#FFFFFF;">Done-For-You Competitor Wedge Pack</h3>
+          <div class="tier-price-row" style="color:#FFFFFF;">$400 <span class="tier-price-unit">one-time • 48h delivery</span></div>
+          <p class="tier-sub">Hand-verified executive competitive teardown &amp; ready-to-launch switch campaign delivered straight to your team.</p>
+          <ul class="tier-list">
+            <li><strong>4-rival verified pricing gap teardown</strong> (source-linked &amp; audited)</li>
+            <li><strong>Client-ready PDF battlecard</strong> (clean executive layout, zero upsell clutter)</li>
+            <li><strong>Landing comparison rewrite</strong> ("Why We Beat Them" hero, gaps &amp; objections)</li>
+            <li><strong>30 verified switch-intent leads</strong> + 3-angle outreach sheet (Reply, DM &amp; Cold Email CSV)</li>
+          </ul>
+        </div>
+        <a id="dfyRequestLink" class="tier-cta-btn tier-cta-dfy" href="{{DFY_MAILTO_HREF}}">✉️ Request $400 DFY Pack (48h Delivery) →</a>
+      </div>
+    </div>
+
+    <div class="pricing-foot-bar">
+      <div>
+        <strong style="color:var(--obsidian);">Self-serve PayPal license delivery:</strong> After PayPal checkout, your key is emailed automatically (or sent right away when you forward your receipt to <a href="{{RECEIPT_MAILTO_HREF}}" style="color:var(--emerald);font-weight:700;">{{CONTACT_EMAIL}}</a>).
+      </div>
+      <button type="button" class="btn-dl" style="padding:8px 14px;font-size:12.5px;" onclick="openUnlockModal('footer')">🔑 Already Have a License Key?</button>
     </div>
   </section>
 
@@ -1229,6 +1401,15 @@
           </div>
           <a id="checkoutMonthlyLink" class="plan-cta" href="{{CHECKOUT_MONTHLY_HREF}}"{{CHECKOUT_MONTHLY_TARGET}}>{{CHECKOUT_MONTHLY_LABEL}}</a>
         </div>
+      </div>
+
+      <div class="modal-dfy-strip">
+        <div style="flex:1;min-width:220px;">
+          <div class="mono" style="font-size:10px;font-weight:700;color:#6EE7B7;letter-spacing:0.6px;text-transform:uppercase;">B2B GROWTH TEAMS • 48H DELIVERY</div>
+          <div style="font-weight:800;font-size:14px;margin-top:2px;">Done-For-You Competitor Wedge Pack — $400</div>
+          <div style="font-size:11.5px;color:#D1D5DB;margin-top:2px;">4-rival verified teardown, client-ready PDF battlecard, landing comparison rewrite &amp; 30 verified switch-intent leads + 3-angle outreach sheet.</div>
+        </div>
+        <a id="modalDfyRequestLink" class="modal-dfy-cta" href="{{DFY_MAILTO_HREF}}">✉️ Request DFY Pack →</a>
       </div>
 
       <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:11px 13px;font-size:12px;color:var(--text-secondary);line-height:1.5;margin-bottom:14px;">
@@ -1342,7 +1523,7 @@ function updateNavLicenseBadge() {
     unlockBtn.style.background = "var(--emerald)";
   } else {
     badge.style.display = "none";
-    unlockBtn.textContent = "🔓 Unlock Full Access ($19 / $29mo) →";
+    unlockBtn.textContent = "🔓 Pricing & DFY Packs →";
     unlockBtn.style.background = "var(--obsidian)";
   }
 }
@@ -1422,8 +1603,12 @@ document.addEventListener("click", function(e) {
   } else if (id === "checkoutMonthlyLink" || id === "footerMonthlyLink") {
     var plan2 = (href.indexOf("mailto:") === 0) ? "Growth Radar $29/mo (Direct Request)" : "Growth Radar $29/mo";
     trackCheckoutClick(plan2);
-  } else if (href.indexOf("mailto:") === 0 && (href.indexOf("Founder%20Pass") !== -1 || href.indexOf("Growth%20Radar") !== -1 || href.indexOf("License%20Key") !== -1 || href.indexOf("Receipt") !== -1)) {
-    var planMail = href.indexOf("Growth") !== -1 ? "Growth Radar $29/mo (Direct Request)" : "Founder Pass $19 (Direct Request)";
+  } else if (id === "dfyRequestLink" || id === "modalDfyRequestLink") {
+    trackCheckoutClick("DFY Competitor Wedge Pack $400");
+  } else if (href.indexOf("mailto:") === 0 && (href.indexOf("Founder%20Pass") !== -1 || href.indexOf("Growth%20Radar") !== -1 || href.indexOf("DFY") !== -1 || href.indexOf("License%20Key") !== -1 || href.indexOf("Receipt") !== -1)) {
+    var planMail = href.indexOf("DFY") !== -1
+      ? "DFY Competitor Wedge Pack $400"
+      : (href.indexOf("Growth") !== -1 ? "Growth Radar $29/mo (Direct Request)" : "Founder Pass $19 (Direct Request)");
     trackCheckoutClick(planMail);
   }
 });
@@ -1446,6 +1631,11 @@ function openUnlockModal(reason) {
       var el2 = document.getElementById("checkoutMonthlyLink");
       if (el2) el2.href = "mailto:" + CHECKOUT_CONFIG.contactEmail + "?subject=" + encodeURIComponent("Star Intel Growth Radar ($29/mo) — " + dom) + "&body=" + encodeURIComponent("Hi,\n\nI would like to unlock Star Intel Growth Radar ($29/mo) for " + dom + ".\n\nThanks!");
     }
+    var dfyHref = "mailto:" + CHECKOUT_CONFIG.contactEmail + "?subject=" + encodeURIComponent("Star Intel DFY Competitor Wedge Pack ($400 • 48h) — " + dom) + "&body=" + encodeURIComponent("Hi,\n\nI'd like to book the $400 Done-For-You Competitor Wedge Pack (48h Delivery) for " + dom + ".\n\nStartup Domain: " + dom + "\nTop 2-4 Competitors (optional): \nTarget ICP / Buyer Role: \n\nPlease send the kickoff details & invoice. Thanks!");
+    var dfyModalEl = document.getElementById("modalDfyRequestLink");
+    if (dfyModalEl) dfyModalEl.href = dfyHref;
+    var dfyPageEl = document.getElementById("dfyRequestLink");
+    if (dfyPageEl) dfyPageEl.href = dfyHref;
   }
   if (reason === "battlecard") {
     document.getElementById("unlockModalTitle").textContent = "Unlock the 1-Page Printable PDF Sales Battlecard";
@@ -2339,8 +2529,26 @@ window.addEventListener("DOMContentLoaded", async function() {
     document.getElementById("checkoutBanner").style.display = "block";
   }
   var params = new URLSearchParams(window.location.search);
+  var autoScanId = params.get("scan");
   var autoDomain = params.get("run");
-  if (autoDomain) {
+  if (autoScanId) {
+    try {
+      var licKey = getSavedLicenseKey();
+      var scanUrl = "/api/scan/" + encodeURIComponent(autoScanId) + (licKey ? ("?license_key=" + encodeURIComponent(licKey)) : "");
+      var sResp = await fetch(scanUrl);
+      if (sResp.ok) {
+        var sData = await sResp.json();
+        if (sData && !sData.error) {
+          lastData = sData;
+          unlockedState = { unlocked: !!sData.unlocked, plan: sData.plan || "Free Teaser" };
+          updateNavLicenseBadge();
+          renderDashboard(sData);
+          var resEl = document.getElementById("results");
+          if (resEl) resEl.scrollIntoView({ behavior: "smooth" });
+        }
+      }
+    } catch (e) {}
+  } else if (autoDomain) {
     fillAndRun(autoDomain);
   }
 });

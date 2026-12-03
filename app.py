@@ -104,6 +104,20 @@ def _build_fallback_mailto(plan_label: str) -> str:
     return f"mailto:{email}?subject={su}&body={body}"
 
 
+def _build_dfy_mailto(domain: str = "") -> str:
+    email = get_contact_email()
+    dom_suffix = f" — {domain}" if domain else ""
+    su = urllib.parse.quote(f"Star Intel DFY Competitor Wedge Pack ($400 • 48h){dom_suffix}")
+    body = urllib.parse.quote(
+        "Hi,\n\nI'd like to book the $400 Done-For-You Competitor Wedge Pack (48h Delivery).\n\n"
+        f"Startup Domain: {domain}\n"
+        "Top 2-4 Competitors (optional): \n"
+        "Target ICP / Buyer Role: \n\n"
+        "Please send the kickoff details & invoice. Thanks!"
+    )
+    return f"mailto:{email}?subject={su}&body={body}"
+
+
 def get_analytics_tag() -> str:
     """
     Returns a clean, privacy-friendly analytics script tag when ANALYTICS_SCRIPT_SRC is configured.
@@ -274,9 +288,21 @@ def ensure_telemetry_tables(db_file: str | None = None):
             scan_date TEXT NOT NULL,
             user_email TEXT DEFAULT '',
             full_json TEXT NOT NULL,
-            created_ts INTEGER NOT NULL
+            created_ts INTEGER NOT NULL,
+            client_unlocked INTEGER DEFAULT 0,
+            client_plan TEXT DEFAULT '',
+            client_unlocked_at TEXT DEFAULT ''
         )"""
     )
+    for alter_sql in (
+        "ALTER TABLE saved_scans ADD COLUMN client_unlocked INTEGER DEFAULT 0",
+        "ALTER TABLE saved_scans ADD COLUMN client_plan TEXT DEFAULT ''",
+        "ALTER TABLE saved_scans ADD COLUMN client_unlocked_at TEXT DEFAULT ''",
+    ):
+        try:
+            c.execute(alter_sql)
+        except Exception:
+            pass
     c.execute(
         """CREATE TABLE IF NOT EXISTS license_keys (
             license_key TEXT PRIMARY KEY,
@@ -391,15 +417,33 @@ def make_scan_id(cache_key: str, check_date: str) -> str:
     return f"si_{digest[:12]}"
 
 
-def save_scan_record(scan_id: str, data_dict: dict, user_email: str = ""):
+def save_scan_record(
+    scan_id: str,
+    data_dict: dict,
+    user_email: str = "",
+    client_unlocked: bool | None = None,
+    client_plan: str | None = None,
+):
     try:
         ensure_telemetry_tables()
         now_ts = int(datetime.now(timezone.utc).timestamp())
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         conn = _connect_db()
+        init_unlocked = 1 if client_unlocked else 0
+        init_plan = (client_plan or "DFY Client Pack") if client_unlocked else ""
+        init_unlocked_at = now_str if client_unlocked else ""
         conn.execute(
-            """INSERT OR REPLACE INTO saved_scans
-               (scan_id, domain, startup_name, scan_date, user_email, full_json, created_ts)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO saved_scans
+               (scan_id, domain, startup_name, scan_date, user_email, full_json, created_ts,
+                client_unlocked, client_plan, client_unlocked_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(scan_id) DO UPDATE SET
+                   domain = excluded.domain,
+                   startup_name = excluded.startup_name,
+                   scan_date = excluded.scan_date,
+                   user_email = CASE WHEN excluded.user_email != '' THEN excluded.user_email ELSE saved_scans.user_email END,
+                   full_json = excluded.full_json,
+                   created_ts = excluded.created_ts""",
             (
                 scan_id,
                 str(data_dict.get("domain") or ""),
@@ -408,30 +452,147 @@ def save_scan_record(scan_id: str, data_dict: dict, user_email: str = ""):
                 user_email or "",
                 json.dumps(data_dict),
                 now_ts,
+                init_unlocked,
+                init_plan,
+                init_unlocked_at,
             ),
         )
+        if client_unlocked is not None:
+            conn.execute(
+                """UPDATE saved_scans
+                   SET client_unlocked = ?,
+                       client_plan = ?,
+                       client_unlocked_at = ?
+                   WHERE scan_id = ?""",
+                (
+                    1 if client_unlocked else 0,
+                    (client_plan or "DFY Client Pack") if client_unlocked else "",
+                    now_str if client_unlocked else "",
+                    scan_id,
+                ),
+            )
         conn.commit()
         conn.close()
     except Exception as e:
         print("Saved scan warning:", e)
 
 
-def get_scan_record(scan_id: str) -> dict | None:
+def set_scan_client_unlock(
+    scan_id: str, unlocked: bool = True, plan: str = "DFY Client Pack"
+) -> bool:
     if not scan_id or not re.match(r"^[a-zA-Z0-9_-]{4,64}$", scan_id):
-        return None
+        return False
+    try:
+        ensure_telemetry_tables()
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        conn = _connect_db()
+        cur = conn.execute(
+            """UPDATE saved_scans
+               SET client_unlocked = ?,
+                   client_plan = ?,
+                   client_unlocked_at = ?
+               WHERE scan_id = ?""",
+            (
+                1 if unlocked else 0,
+                (plan or "DFY Client Pack").strip() if unlocked else "",
+                now_str if unlocked else "",
+                scan_id,
+            ),
+        )
+        updated = cur.rowcount > 0
+        conn.commit()
+        conn.close()
+        return updated
+    except Exception as e:
+        print("Client unlock update warning:", e)
+        return False
+
+
+def get_scan_record_with_meta(scan_id: str) -> tuple[dict | None, bool, str]:
+    if not scan_id or not re.match(r"^[a-zA-Z0-9_-]{4,64}$", scan_id):
+        return None, False, ""
     try:
         ensure_telemetry_tables()
         conn = _connect_db()
         row = conn.execute(
-            "SELECT full_json FROM saved_scans WHERE scan_id = ?",
+            """SELECT full_json, COALESCE(client_unlocked, 0), COALESCE(client_plan, '')
+               FROM saved_scans WHERE scan_id = ?""",
             (scan_id,),
         ).fetchone()
         conn.close()
         if row and row[0]:
-            return json.loads(row[0])
+            return json.loads(row[0]), bool(row[1]), str(row[2] or "")
     except Exception:
         pass
-    return None
+    return None, False, ""
+
+
+def get_scan_record(scan_id: str) -> dict | None:
+    data, _, _ = get_scan_record_with_meta(scan_id)
+    return data
+
+
+def build_proof_teaser_text(scan_data: dict) -> str:
+    """
+    Formats a clean plain-text proof teaser for fast founder outreach:
+      (a) Target domain & top competitor
+      (b) #1 observed pricing/positioning gap
+      (c) Top 2 live switch-intent thread summaries + URLs
+    """
+    if not isinstance(scan_data, dict):
+        return ""
+    domain = str(scan_data.get("domain") or "").strip()
+    startup_name = str(scan_data.get("startup_name") or domain or "Target Startup").strip()
+    comps = [c for c in (scan_data.get("competitor_matrix") or []) if isinstance(c, dict)]
+    top_comp = comps[0] if comps else {}
+    top_comp_name = str(top_comp.get("competitor_name") or "Primary Rival").strip()
+    top_comp_dom = str(top_comp.get("competitor_domain") or "").strip()
+    top_comp_label = f"{top_comp_name} ({top_comp_dom})" if top_comp_dom else top_comp_name
+
+    p_strat = scan_data.get("pricing_and_packaging_strategy") or {}
+    gap_text = (
+        str(p_strat.get("recommended_pricing_wedge") or "").strip()
+        or str(top_comp.get("exploitable_product_gap") or "").strip()
+        or "Pricing & workflow friction gap observed on rival pricing page."
+    )
+    gap_src = str(top_comp.get("pricing_source") or p_strat.get("pricing_source") or "").strip()
+
+    all_leads = [l for l in (scan_data.get("switch_leads") or []) if isinstance(l, dict)]
+    observed_leads = [
+        l for l in all_leads
+        if str(l.get("provenance_status") or "").lower() == "observed" and str(l.get("source_url") or "").startswith("http")
+    ]
+    top_leads = observed_leads[:2] if observed_leads else [
+        l for l in all_leads if str(l.get("source_url") or "").startswith("http")
+    ][:2]
+
+    lines = [
+        f"Proof Snapshot — {startup_name} ({domain})",
+        f"Target: {domain or startup_name} | Top Competitor: {top_comp_label}",
+        f"#1 Observed Pricing/Positioning Gap: {gap_text}",
+    ]
+    if gap_src.startswith("http"):
+        lines.append(f"Pricing Reference: {gap_src}")
+    lines.append("")
+    lines.append("Top 2 Live Switch-Intent Threads:")
+    if top_leads:
+        for idx, lead in enumerate(top_leads, 1):
+            platform = str(lead.get("source_platform") or "Public Thread").strip()
+            intent = str(lead.get("intent_type") or "Switch Intent").strip()
+            rival = str(lead.get("competitor_targeted") or top_comp_name).strip()
+            title = str(lead.get("thread_title") or "Buyer discussion").strip()
+            snippet = str(lead.get("pain_snippet") or "").strip()
+            if len(snippet) > 160:
+                snippet = snippet[:157].rstrip(" ,.;:") + "..."
+            url = str(lead.get("source_url") or "").strip()
+            lines.append(f"{idx}. [{platform} • {intent} • vs. {rival}] {title}")
+            if snippet:
+                lines.append(f"   Summary: \"{snippet}\"")
+            lines.append(f"   URL: {url}")
+    else:
+        lines.append("1. No live public switch-intent threads captured yet (run Refresh 30 Leads in /admin).")
+
+    return "\n".join(lines)
 
 
 def create_license_key(
@@ -847,10 +1008,12 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
 
 def format_unlocked_payload(full_data: dict, scan_id: str, plan: str) -> dict:
     out = copy.deepcopy(full_data)
+    eff_plan = plan or "Founder Pass"
     out["unlocked"] = True
-    out["plan"] = plan or "Founder Pass"
+    out["plan"] = eff_plan
     out["scan_id"] = scan_id
     out["battlecard_url"] = f"/battlecard/{scan_id}"
+    out["client_battlecard_url"] = f"/battlecard/{scan_id}?client=1"
     out["export_leads_csv_url"] = f"/api/export-leads/{scan_id}.csv"
     for key in ("competitor_matrix", "switch_leads", "customer_prospects", "growth_playbooks"):
         items = out.get(key)
@@ -874,13 +1037,18 @@ def format_unlocked_payload(full_data: dict, scan_id: str, plan: str) -> dict:
     if isinstance(p_strat, dict):
         p_strat["market_pricing_benchmark_locked"] = False
     out["red_team_cso_verdict_locked"] = False
+    lead_count = len(out.get("switch_leads") or [])
+    is_concierge = (
+        lead_count > 15
+        or any(tok in eff_plan.lower() for tok in ("dfy", "client", "concierge"))
+    )
     out["teaser_summary"] = {
         "visible_competitors": len(out.get("competitor_matrix") or []),
         "total_competitors": len(out.get("competitor_matrix") or []),
         "visible_pricing_gaps": 1,
-        "visible_switch_leads": len(out.get("switch_leads") or []),
-        "total_switch_leads": len(out.get("switch_leads") or []),
-        "max_switch_leads": 15,
+        "visible_switch_leads": lead_count,
+        "total_switch_leads": lead_count,
+        "max_switch_leads": 30 if is_concierge else 15,
     }
     return out
 
@@ -987,6 +1155,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
         monthly_url = get_checkout_monthly_url()
         contact_email = get_contact_email()
         receipt_href = _build_receipt_mailto()
+        dfy_href = _build_dfy_mailto()
 
         onetime_is_paypal = "paypal.com" in onetime_url.lower()
         monthly_is_paypal = "paypal.com" in monthly_url.lower()
@@ -1035,6 +1204,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             "{{CHECKOUT_MONTHLY_FOOTER_LABEL}}": html.escape(monthly_footer_label),
             "{{CONTACT_EMAIL}}": html.escape(contact_email),
             "{{RECEIPT_MAILTO_HREF}}": html.escape(receipt_href, quote=True),
+            "{{DFY_MAILTO_HREF}}": html.escape(dfy_href, quote=True),
             "__CHECKOUT_CONFIG_JSON__": json.dumps(checkout_cfg),
         }
         for k, v in replacements.items():
@@ -1091,6 +1261,120 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             self.send_json({"ok": True, "license_key": new_key, "plan": plan, "owner_email": owner_email}, 200)
+            return
+
+        if parsed.path == "/admin/unlock-scan":
+            body = self._read_json_body()
+            ok, st_code, err_msg, auth_tok = self._check_admin_auth(qs=qs, body=body)
+            if not ok:
+                self.send_json({"error": err_msg}, st_code)
+                return
+            scan_id = str(body.get("scan_id") or qs.get("scan_id", [""])[0] or "").strip()
+            action = str(body.get("action") or qs.get("action", ["unlock"])[0] or "unlock").strip().lower()
+            plan = str(body.get("plan") or qs.get("plan", ["DFY Client Pack"])[0] or "DFY Client Pack").strip()
+            do_unlock = action != "lock"
+            if not scan_id:
+                self.send_json({"error": "scan_id is required."}, 400)
+                return
+            updated = set_scan_client_unlock(scan_id, unlocked=do_unlock, plan=plan)
+            if not updated:
+                if "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or "").lower():
+                    self.send_response(303)
+                    self.send_header(
+                        "Location",
+                        f"/admin?token={urllib.parse.quote(auth_tok)}"
+                        f"&admin_err={urllib.parse.quote(f'Scan ID not found: {scan_id}')}",
+                    )
+                    self.end_headers()
+                    return
+                self.send_json({"error": f"Scan not found: {scan_id}"}, 404)
+                return
+            ip_addr = self.headers.get("X-Forwarded-For", self.client_address[0])
+            log_scan_event(
+                scan_id,
+                "admin",
+                "ADMIN_CLIENT_UNLOCK" if do_unlock else "ADMIN_CLIENT_LOCK",
+                ip_addr,
+            )
+            if "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or "").lower():
+                q_param = "unlocked_scan" if do_unlock else "locked_scan"
+                self.send_response(303)
+                self.send_header(
+                    "Location",
+                    f"/admin?token={urllib.parse.quote(auth_tok)}"
+                    f"&{q_param}={urllib.parse.quote(scan_id)}",
+                )
+                self.end_headers()
+                return
+            self.send_json(
+                {
+                    "ok": True,
+                    "scan_id": scan_id,
+                    "client_unlocked": do_unlock,
+                    "plan": plan if do_unlock else "Free Teaser",
+                    "client_battlecard_url": f"/battlecard/{scan_id}?client=1",
+                    "export_leads_csv_url": f"/api/export-leads/{scan_id}.csv",
+                    "studio_url": f"/?scan={scan_id}",
+                },
+                200,
+            )
+            return
+
+        if parsed.path == "/admin/expand-leads":
+            body = self._read_json_body()
+            ok, st_code, err_msg, auth_tok = self._check_admin_auth(qs=qs, body=body)
+            if not ok:
+                self.send_json({"error": err_msg}, st_code)
+                return
+            scan_id = str(body.get("scan_id") or qs.get("scan_id", [""])[0] or "").strip()
+            try:
+                max_leads = max(1, min(int(body.get("max_leads") or qs.get("max_leads", ["30"])[0] or 30), 30))
+            except (TypeError, ValueError):
+                max_leads = 30
+            saved, is_cl_unlocked, cl_plan = get_scan_record_with_meta(scan_id)
+            if not saved:
+                self.send_json({"error": f"Scan not found: {scan_id}"}, 404)
+                return
+            sw_res = find_switch_intent_leads(
+                target_domain=str(saved.get("domain") or ""),
+                competitors=saved.get("competitor_matrix") or [],
+                startup_name=str(saved.get("startup_name") or saved.get("domain") or ""),
+                product_summary=str(saved.get("core_product_summary") or ""),
+                scan_date=str(saved.get("check_date") or datetime.now(timezone.utc).strftime("%Y-%m-%d")),
+                db_file=get_db_file(),
+                max_leads=max_leads,
+                use_cache=False,
+            )
+            saved["switch_leads"] = sw_res["leads"]
+            saved["switch_leads_meta"] = {
+                "cached": sw_res["cached"],
+                "observed_count": sw_res["observed_count"],
+                "queries_executed": sw_res["queries_executed"],
+                "scan_date": sw_res["scan_date"],
+                "max_leads": sw_res.get("max_leads", max_leads),
+            }
+            save_scan_record(scan_id, saved)
+            if "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or "").lower():
+                self.send_response(303)
+                self.send_header(
+                    "Location",
+                    f"/admin?token={urllib.parse.quote(auth_tok)}"
+                    f"&expanded_scan={urllib.parse.quote(scan_id)}"
+                    f"&lead_count={len(sw_res['leads'])}",
+                )
+                self.end_headers()
+                return
+            self.send_json(
+                {
+                    "ok": True,
+                    "scan_id": scan_id,
+                    "lead_count": len(sw_res["leads"]),
+                    "observed_count": sw_res["observed_count"],
+                    "client_unlocked": is_cl_unlocked,
+                    "plan": cl_plan or "Free Teaser",
+                },
+                200,
+            )
             return
 
         self.send_json({"error": "Not Found"}, 404)
@@ -1191,8 +1475,9 @@ class StarIntelHandler(BaseHTTPRequestHandler):
         if parsed.path.startswith("/api/export-leads/"):
             raw_part = parsed.path[len("/api/export-leads/"):].strip().strip("/")
             scan_id = raw_part[:-4] if raw_part.lower().endswith(".csv") else raw_part
+            saved, client_unlocked, _ = get_scan_record_with_meta(scan_id)
             lic = verify_license_key(self._extract_license_key(qs=qs), activate=False)
-            if not lic:
+            if not lic and not client_unlocked:
                 self.send_json(
                     {
                         "error": "Unlock required: Founder Pass ($19) or Growth Radar ($29/mo) license key needed to export leads CSV."
@@ -1200,7 +1485,6 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                     403,
                 )
                 return
-            saved = get_scan_record(scan_id)
             if not saved:
                 self.send_json({"error": "Scan not found."}, 404)
                 return
@@ -1272,20 +1556,25 @@ class StarIntelHandler(BaseHTTPRequestHandler):
 
         if parsed.path.startswith("/api/scan/"):
             scan_id = parsed.path[len("/api/scan/"):].strip().strip("/")
-            saved = get_scan_record(scan_id)
+            saved, client_unlocked, client_plan = get_scan_record_with_meta(scan_id)
             if not saved:
                 self.send_json({"error": "Scan not found."}, 404)
                 return
             lic = verify_license_key(self._extract_license_key(qs=qs), activate=False)
             if lic:
                 self.send_json(format_unlocked_payload(saved, scan_id, lic["plan"]), 200)
+            elif client_unlocked:
+                self.send_json(
+                    format_unlocked_payload(saved, scan_id, client_plan or "DFY Client Pack"),
+                    200,
+                )
             else:
                 self.send_json(apply_teaser_gate(saved, scan_id), 200)
             return
 
         if parsed.path.startswith("/battlecard/"):
             scan_id = parsed.path[len("/battlecard/"):].strip().strip("/")
-            saved = get_scan_record(scan_id)
+            saved, client_unlocked, client_plan = get_scan_record_with_meta(scan_id)
             if not saved:
                 self.send_response(404)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1299,7 +1588,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 return
 
             lic = verify_license_key(self._extract_license_key(qs=qs), activate=False)
-            if not lic:
+            if not lic and not client_unlocked:
                 locked_html = render_battlecard_locked_html(
                     saved,
                     scan_id=scan_id,
@@ -1315,7 +1604,14 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 self.wfile.write(locked_html.encode("utf-8"))
                 return
 
-            bc_html = render_battlecard_html(saved, scan_id=scan_id, plan_name=lic["plan"])
+            client_mode = str(qs.get("client", [""])[0]).strip().lower() in ("1", "true", "yes")
+            effective_plan = lic["plan"] if lic else (client_plan or "DFY Client Pack")
+            bc_html = render_battlecard_html(
+                saved,
+                scan_id=scan_id,
+                plan_name=effective_plan,
+                client_mode=client_mode,
+            )
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
@@ -1411,6 +1707,12 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             keys = c.execute(
                 "SELECT license_key, plan, status, owner_email, activations, max_activations, source, created_at FROM license_keys ORDER BY created_at DESC LIMIT 100"
             ).fetchall()
+            saved_scans_rows = c.execute(
+                """SELECT scan_id, domain, startup_name, scan_date, user_email, full_json,
+                          COALESCE(client_unlocked, 0), COALESCE(client_plan, ''), COALESCE(client_unlocked_at, '')
+                   FROM saved_scans
+                   ORDER BY created_ts DESC LIMIT 100"""
+            ).fetchall()
 
             total_saved_scans = c.execute("SELECT COUNT(*) FROM saved_scans").fetchone()[0]
             total_keys_count, total_activations = c.execute(
@@ -1488,6 +1790,45 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             )
 
             created_banner = ""
+            admin_err = qs.get("admin_err", [""])[0].strip()
+            if admin_err:
+                created_banner += (
+                    "<div style='background:#FFF1F2;border:1.5px solid #FECDD3;color:#BE123C;border-radius:12px;padding:14px 18px;margin-bottom:20px;font-weight:700;'>"
+                    f"⚠ {html.escape(admin_err)}</div>"
+                )
+
+            unlocked_scan_id = qs.get("unlocked_scan", [""])[0].strip()
+            if unlocked_scan_id:
+                created_banner += (
+                    "<div class='delivery-card'>"
+                    "<div style='display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;'>"
+                    f"<div><span style='font-size:11px;font-weight:800;letter-spacing:0.6px;color:#059669;text-transform:uppercase;'>✓ CLIENT DELIVERY UNLOCKED</span>"
+                    f"<div style='font-size:18px;font-weight:800;font-family:monospace;margin-top:3px;color:#111827;'>{html.escape(unlocked_scan_id)}</div>"
+                    "<div style='font-size:12px;color:#065F46;margin-top:2px;'>Full matrix, comparison copy, 3-angle CSV export &amp; client-clean battlecard are live without PayPal.</div></div>"
+                    "<div style='display:flex;gap:8px;flex-wrap:wrap;'>"
+                    f"<a class='send-btn' target='_blank' rel='noopener' href='/battlecard/{urllib.parse.quote(unlocked_scan_id)}?client=1'>📄 Client Battlecard (?client=1) ↗</a>"
+                    f"<a class='copy-btn' style='text-decoration:none;' target='_blank' rel='noopener' href='/?scan={urllib.parse.quote(unlocked_scan_id)}'>🖥️ Full Studio View ↗</a>"
+                    f"<a class='copy-btn' style='text-decoration:none;' href='/api/export-leads/{urllib.parse.quote(unlocked_scan_id)}.csv'>⬇ Download Leads CSV</a>"
+                    "</div></div></div>"
+                )
+
+            locked_scan_id = qs.get("locked_scan", [""])[0].strip()
+            if locked_scan_id:
+                created_banner += (
+                    "<div style='background:#FFFBEB;border:1.5px solid #FDE68A;color:#92400E;border-radius:12px;padding:14px 18px;margin-bottom:20px;font-weight:700;'>"
+                    f"🔒 Re-locked scan <code>{html.escape(locked_scan_id)}</code> back to public teaser gate.</div>"
+                )
+
+            expanded_scan_id = qs.get("expanded_scan", [""])[0].strip()
+            if expanded_scan_id:
+                lead_cnt_str = qs.get("lead_count", ["0"])[0].strip()
+                created_banner += (
+                    "<div class='delivery-card'>"
+                    f"<strong style='color:#065F46;'>⚡ Concierge Lead Refresh Complete for <code>{html.escape(expanded_scan_id)}</code>: "
+                    f"{html.escape(lead_cnt_str)} switch-intent leads saved &amp; ready for CSV export.</strong>"
+                    "</div>"
+                )
+
             created_key = qs.get("created", [""])[0].strip()
             if created_key:
                 created_plan = qs.get("plan", ["Founder Pass"])[0].strip() or "Founder Pass"
@@ -1519,7 +1860,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                     f"?subject={urllib.parse.quote(delivery_subject)}"
                     f"&body={urllib.parse.quote(delivery_msg)}"
                 )
-                created_banner = (
+                created_banner += (
                     "<div class='delivery-card'>"
                     "<div style='display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;'>"
                     f"<div><span style='font-size:11px;font-weight:800;letter-spacing:0.6px;color:#059669;text-transform:uppercase;'>✓ NEW LICENSE KEY MINTED ({html.escape(created_plan)})</span>"
@@ -1538,6 +1879,93 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                     f"<code id='mintedEnvEntry' style='background:#FFFFFF;padding:2px 6px;border-radius:4px;border:1px solid #A7F3D0;'>{html.escape(env_entry)}</code>"
                     "</div></div>"
                 )
+
+            proof_teasers_map = {}
+            saved_rows_list = []
+            for row in saved_scans_rows:
+                s_id = str(row[0])
+                s_dom = str(row[1] or "")
+                s_name = str(row[2] or s_dom)
+                s_date = str(row[3] or "")
+                s_raw_json = row[5] or "{}"
+                s_unlocked = bool(row[6])
+                s_plan = str(row[7] or "")
+                try:
+                    s_data = json.loads(s_raw_json)
+                except Exception:
+                    s_data = {"domain": s_dom, "startup_name": s_name}
+                lead_cnt = len(s_data.get("switch_leads") or []) if isinstance(s_data, dict) else 0
+                comps_list = s_data.get("competitor_matrix") or [] if isinstance(s_data, dict) else []
+                top_rival = (
+                    str(comps_list[0].get("competitor_name") or "")
+                    if comps_list and isinstance(comps_list[0], dict)
+                    else "-"
+                )
+                proof_teasers_map[s_id] = build_proof_teaser_text(s_data)
+
+                if s_unlocked:
+                    status_badge = (
+                        f"<span style='display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;"
+                        f"background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;'>✓ CLIENT UNLOCKED ({html.escape(s_plan or 'DFY')})</span>"
+                    )
+                    unlock_form = (
+                        f"<form method='POST' action='/admin/unlock-scan' style='display:inline;margin:0;'>"
+                        f"<input type='hidden' name='token' value='{html.escape(auth_tok, quote=True)}' />"
+                        f"<input type='hidden' name='scan_id' value='{html.escape(s_id, quote=True)}' />"
+                        f"<input type='hidden' name='action' value='lock' />"
+                        f"<button type='submit' class='copy-btn-sm' title='Re-lock public access'>🔒 Re-Lock</button>"
+                        f"</form>"
+                    )
+                    delivery_links = (
+                        f"<div style='margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;font-size:11.5px;'>"
+                        f"<a target='_blank' rel='noopener' href='/battlecard/{urllib.parse.quote(s_id)}?client=1' style='color:#059669;font-weight:700;'>📄 Client Battlecard ↗</a>"
+                        f"<a target='_blank' rel='noopener' href='/?scan={urllib.parse.quote(s_id)}' style='color:#111827;font-weight:600;'>🖥️ Full View ↗</a>"
+                        f"<a href='/api/export-leads/{urllib.parse.quote(s_id)}.csv' style='color:#1D4ED8;font-weight:600;'>⬇ Leads CSV</a>"
+                        f"</div>"
+                    )
+                else:
+                    status_badge = (
+                        "<span style='display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;"
+                        "background:#F3F4F6;color:#4B5563;border:1px solid #D1D5DB;'>🔒 Gated Teaser</span>"
+                    )
+                    unlock_form = (
+                        f"<form method='POST' action='/admin/unlock-scan' style='display:inline;margin:0;'>"
+                        f"<input type='hidden' name='token' value='{html.escape(auth_tok, quote=True)}' />"
+                        f"<input type='hidden' name='scan_id' value='{html.escape(s_id, quote=True)}' />"
+                        f"<input type='hidden' name='action' value='unlock' />"
+                        f"<input type='hidden' name='plan' value='DFY Client Pack' />"
+                        f"<button type='submit' class='unlock-btn-sm'>🔓 Unlock Scan (Client Delivery)</button>"
+                        f"</form>"
+                    )
+                    delivery_links = ""
+
+                expand_form = (
+                    f"<form method='POST' action='/admin/expand-leads' style='display:inline;margin:0;'>"
+                    f"<input type='hidden' name='token' value='{html.escape(auth_tok, quote=True)}' />"
+                    f"<input type='hidden' name='scan_id' value='{html.escape(s_id, quote=True)}' />"
+                    f"<input type='hidden' name='max_leads' value='30' />"
+                    f"<button type='submit' class='copy-btn-sm' title='Fetch up to 30 live switch-intent leads for concierge pack'>⚡ Refresh 30 Leads</button>"
+                    f"</form>"
+                )
+
+                saved_rows_list.append(
+                    f"<tr>"
+                    f"<td><code><strong>{html.escape(s_id)}</strong></code><div style='font-size:11px;color:#6B7280;'>{html.escape(s_date)}</div></td>"
+                    f"<td><strong>{html.escape(s_dom)}</strong><div style='font-size:11.5px;color:#4B5563;'>Top rival: {html.escape(top_rival)}</div></td>"
+                    f"<td><strong>{lead_cnt}</strong> <span style='font-size:11px;color:#6B7280;'>leads</span></td>"
+                    f"<td>{status_badge}{delivery_links}</td>"
+                    f"<td><div style='display:flex;gap:6px;flex-wrap:wrap;align-items:center;'>"
+                    f"{unlock_form}"
+                    f"<button type='button' class='copy-btn-sm' onclick=\"copyProofTeaser('{html.escape(s_id, quote=True)}', this)\">📋 Copy Proof Teaser</button>"
+                    f"{expand_form}"
+                    f"</div></td>"
+                    f"</tr>"
+                )
+            saved_scan_rows = (
+                "".join(saved_rows_list)
+                or "<tr><td colspan='5'>No saved scans yet. Run a scan to unlock or copy proof teasers.</td></tr>"
+            )
+            proof_teasers_json = json.dumps(proof_teasers_map).replace("</", "<\\/")
 
             u_rows = (
                 "".join(
@@ -1592,7 +2020,8 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             .mint-form input,.mint-form select{{padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px;}}
             .mint-form button,.send-btn{{background:#059669;color:#fff;border:none;padding:9px 14px;border-radius:6px;font-weight:700;cursor:pointer;text-decoration:none;font-size:12.5px;display:inline-flex;align-items:center;}}
             .copy-btn{{background:#fff;color:#111827;border:1px solid #D1D5DB;padding:8px 12px;border-radius:6px;font-weight:700;cursor:pointer;font-size:12.5px;display:inline-flex;align-items:center;}}
-            .copy-btn-sm{{background:#F3F4F6;color:#111827;border:1px solid #D1D5DB;padding:4px 8px;border-radius:5px;font-weight:600;cursor:pointer;font-size:11.5px;}}
+            .copy-btn-sm{{background:#F3F4F6;color:#111827;border:1px solid #D1D5DB;padding:5px 9px;border-radius:5px;font-weight:600;cursor:pointer;font-size:11.5px;}}
+            .unlock-btn-sm{{background:#059669;color:#fff;border:none;padding:5px 10px;border-radius:5px;font-weight:700;cursor:pointer;font-size:11.5px;}}
             .delivery-card{{background:#ECFDF5;border:1.5px solid #059669;border-radius:12px;padding:18px;margin-bottom:24px;}}
             .funnel-panel{{background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:20px;margin-bottom:24px;}}
             .stat-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:18px;}}
@@ -1647,24 +2076,38 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 </table>
               </div>
             </section>
-            <h3>0. Mint New License Key</h3>
+            <h3>0. Mint New License Key &amp; 1-Click Client Unlock</h3>
             <form class="mint-form" method="POST" action="/admin/keys">
               <input type="hidden" name="token" value="{html.escape(auth_tok, quote=True)}" />
               <select name="plan">
                 <option value="Founder Pass">Founder Pass ($19 one-time)</option>
                 <option value="Growth Radar">Growth Radar ($29/mo)</option>
+                <option value="DFY Client Pack">DFY Client Pack ($400)</option>
               </select>
               <input type="email" name="email" placeholder="Buyer email (optional)" />
               <input type="text" name="custom_key" placeholder="Custom key (blank = auto)" />
               <button type="submit">+ Generate License Key</button>
             </form>
-            <h3>1. License Keys ({len(keys)})</h3>
+            <form class="mint-form" method="POST" action="/admin/unlock-scan">
+              <input type="hidden" name="token" value="{html.escape(auth_tok, quote=True)}" />
+              <input type="hidden" name="action" value="unlock" />
+              <input type="text" name="scan_id" placeholder="Enter scan_id (e.g. si_abc123...)" required style="min-width:240px;" />
+              <input type="text" name="plan" value="DFY Client Pack" placeholder="Delivery label" />
+              <button type="submit">🔓 Unlock Scan (Client Delivery)</button>
+            </form>
+            <h3>1. Saved Scans — Client Delivery, 30-Lead Concierge &amp; Proof Teasers ({len(saved_scans_rows)})</h3>
+            <table>
+              <thead><tr><th>Scan ID</th><th>Target Domain &amp; Top Rival</th><th>Switch Leads</th><th>Client Delivery Status</th><th>1-Click Actions</th></tr></thead>
+              <tbody>{saved_scan_rows}</tbody>
+            </table>
+            <h3>2. License Keys ({len(keys)})</h3>
             <table><thead><tr><th>License Key</th><th>Plan</th><th>Status</th><th>Owner Email</th><th>Activations</th><th>Source</th><th>Created</th><th>Quick Deliver</th></tr></thead><tbody>{k_rows}</tbody></table>
-            <h3>2. Registered Founder Leads ({len(users)})</h3>
+            <h3>3. Registered Founder Leads ({len(users)})</h3>
             <table><thead><tr><th>Founder Email</th><th>Startup Domain</th><th>Tier</th><th>First Seen</th><th>Last Active</th><th>1-Click Follow-Up</th></tr></thead><tbody>{u_rows}</tbody></table>
-            <h3>3. Live Domain Scans ({len(scans)})</h3>
+            <h3>4. Live Domain Scans ({len(scans)})</h3>
             <table><thead><tr><th>Scanned Domain</th><th>User Email</th><th>Mode</th><th>Visitor IP</th><th>Timestamp</th></tr></thead><tbody>{s_rows}</tbody></table>
             <script>
+            var PROOF_TEASERS = {proof_teasers_json};
             function flashLabel(btn, msg) {{
               var orig = btn.textContent;
               btn.textContent = msg;
@@ -1690,6 +2133,11 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             function copyDirectAttr(btn) {{
               writeText(btn.getAttribute('data-copy') || '', btn);
             }}
+            function copyProofTeaser(scanId, btn) {{
+              var txt = PROOF_TEASERS[scanId] || '';
+              if (!txt) return;
+              writeText(txt, btn);
+            }}
             </script>
             </body></html>"""
             self.send_response(200)
@@ -1708,6 +2156,15 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             ip_addr = self.headers.get("X-Forwarded-For", self.client_address[0])
             req_license = self._extract_license_key(qs=qs)
             lic = verify_license_key(req_license, email=user_email, activate=False)
+            admin_ok, _, _, _ = self._check_admin_auth(qs=qs)
+            concierge_req = str(qs.get("concierge", [""])[0]).strip().lower() in ("1", "true", "yes")
+            req_max_leads_raw = qs.get("max_leads", [""])[0].strip()
+            target_max_leads = 15
+            if admin_ok and (concierge_req or req_max_leads_raw):
+                try:
+                    target_max_leads = max(15, min(int(req_max_leads_raw or 30), 30))
+                except ValueError:
+                    target_max_leads = 30
 
             if not raw_url and not custom_desc:
                 self.send_json({"error": "Please provide a URL or product description"}, 400)
@@ -1724,6 +2181,8 @@ class StarIntelHandler(BaseHTTPRequestHandler):
 
                 cache_key = f"{clean_url}|{custom_desc}|{custom_icp}".lower()
                 scan_id = make_scan_id(cache_key, check_date)
+                _, existing_cl_unlocked, existing_cl_plan = get_scan_record_with_meta(scan_id)
+                auto_client_unlock = True if (admin_ok and concierge_req) else None
                 ref_host = extract_referrer_host(self.headers, qs.get("referrer", [""])[0])
                 log_funnel_event(
                     event_name="scan_submitted",
@@ -1734,7 +2193,12 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 cached = get_cached_analysis(cache_key)
                 if cached and not qs.get("nocache"):
                     cache_dirty = False
-                    if not isinstance(cached.get("switch_leads"), list):
+                    cached_leads_list = cached.get("switch_leads")
+                    need_lead_upgrade = (
+                        not isinstance(cached_leads_list, list)
+                        or (target_max_leads > 15 and len(cached_leads_list) < target_max_leads)
+                    )
+                    if need_lead_upgrade:
                         sw_res = find_switch_intent_leads(
                             target_domain=clean_url,
                             competitors=cached.get("competitor_matrix") or [],
@@ -1742,14 +2206,15 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                             product_summary=str(cached.get("core_product_summary") or custom_desc),
                             scan_date=check_date,
                             db_file=get_db_file(),
-                            max_leads=15,
-                            use_cache=True,
+                            max_leads=target_max_leads,
+                            use_cache=(target_max_leads <= 15),
                         )
                         cached["switch_leads"] = sw_res["leads"]
                         cached["switch_leads_meta"] = {
                             "cached": sw_res["cached"],
                             "observed_count": sw_res["observed_count"],
                             "scan_date": sw_res["scan_date"],
+                            "max_leads": sw_res.get("max_leads", target_max_leads),
                         }
                         cache_dirty = True
                     ensure_switch_leads_outreach_pack(
@@ -1764,13 +2229,26 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                         cache_dirty = True
                     if cache_dirty:
                         set_cached_analysis(cache_key, cached)
-                    save_scan_record(scan_id, cached, user_email=user_email)
-                    log_scan_event(clean_url, user_email, "CACHED_INSTANT_RECON", ip_addr)
-                    out = (
-                        format_unlocked_payload(cached, scan_id, lic["plan"])
-                        if lic
-                        else apply_teaser_gate(cached, scan_id)
+                    save_scan_record(
+                        scan_id,
+                        cached,
+                        user_email=user_email,
+                        client_unlocked=auto_client_unlock,
+                        client_plan="DFY Client Pack" if auto_client_unlock else None,
                     )
+                    log_scan_event(
+                        clean_url,
+                        user_email,
+                        "CONCIERGE_30_CACHED" if (admin_ok and target_max_leads > 15) else "CACHED_INSTANT_RECON",
+                        ip_addr,
+                    )
+                    is_cl_unlocked = bool(auto_client_unlock or existing_cl_unlocked)
+                    if lic:
+                        out = format_unlocked_payload(cached, scan_id, lic["plan"])
+                    elif is_cl_unlocked:
+                        out = format_unlocked_payload(cached, scan_id, existing_cl_plan or "DFY Client Pack")
+                    else:
+                        out = apply_teaser_gate(cached, scan_id)
                     self.send_json(out, 200)
                     return
 
@@ -1891,11 +2369,16 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
                     product_summary=str(data.get("core_product_summary") or custom_desc),
                     scan_date=check_date,
                     db_file=get_db_file(),
-                    max_leads=15,
-                    use_cache=not bool(qs.get("nocache")),
+                    max_leads=target_max_leads,
+                    use_cache=(not bool(qs.get("nocache"))) and (target_max_leads <= 15),
                 )
 
-                log_scan_event(clean_url, user_email, mode_used, ip_addr)
+                log_scan_event(
+                    clean_url,
+                    user_email,
+                    f"{mode_used} (CONCIERGE 30)" if (admin_ok and target_max_leads > 15) else mode_used,
+                    ip_addr,
+                )
                 data["domain"] = clean_url
                 data["check_date"] = check_date
                 data["mode_used"] = mode_used
@@ -1907,16 +2390,25 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
                     "observed_count": sw_res["observed_count"],
                     "queries_executed": sw_res["queries_executed"],
                     "scan_date": sw_res["scan_date"],
+                    "max_leads": sw_res.get("max_leads", target_max_leads),
                 }
 
                 set_cached_analysis(cache_key, data)
-                save_scan_record(scan_id, data, user_email=user_email)
-
-                out = (
-                    format_unlocked_payload(data, scan_id, lic["plan"])
-                    if lic
-                    else apply_teaser_gate(data, scan_id)
+                save_scan_record(
+                    scan_id,
+                    data,
+                    user_email=user_email,
+                    client_unlocked=auto_client_unlock,
+                    client_plan="DFY Client Pack" if auto_client_unlock else None,
                 )
+
+                is_cl_unlocked = bool(auto_client_unlock or existing_cl_unlocked)
+                if lic:
+                    out = format_unlocked_payload(data, scan_id, lic["plan"])
+                elif is_cl_unlocked:
+                    out = format_unlocked_payload(data, scan_id, existing_cl_plan or "DFY Client Pack")
+                else:
+                    out = apply_teaser_gate(data, scan_id)
                 self.send_json(out, 200)
             except Exception as e:
                 self.send_json({"error": str(e)}, 500)

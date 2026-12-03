@@ -574,14 +574,19 @@ def _build_disambiguated_query(comp: dict, intent_kw: str, peer_name: str = "") 
 
 
 def _search_hn_algolia(
-    comp: dict, intent_kw: str, intent_label: str, category_keywords: set, peer_name: str = ""
+    comp: dict,
+    intent_kw: str,
+    intent_label: str,
+    category_keywords: set,
+    peer_name: str = "",
+    hits_per_page: int = 8,
 ) -> list:
     query = _build_disambiguated_query(comp, intent_kw, peer_name=peer_name)
     since_ts = int(time.time()) - 730 * 86400
     url = (
         "https://hn.algolia.com/api/v1/search?query="
         + urllib.parse.quote(query)
-        + f"&tags=(comment,story)&numericFilters=created_at_i>{since_ts}&hitsPerPage=8"
+        + f"&tags=(comment,story)&numericFilters=created_at_i>{since_ts}&hitsPerPage={int(hits_per_page)}"
     )
     data = _http_get_json(url, timeout=6.0)
     if not isinstance(data, dict):
@@ -633,13 +638,18 @@ def _search_hn_algolia(
 
 
 def _search_reddit_pullpush(
-    comp: dict, intent_kw: str, intent_label: str, category_keywords: set, peer_name: str = ""
+    comp: dict,
+    intent_kw: str,
+    intent_label: str,
+    category_keywords: set,
+    peer_name: str = "",
+    size: int = 8,
 ) -> list:
     query = _build_disambiguated_query(comp, intent_kw, peer_name=peer_name)
     url = (
         "https://api.pullpush.io/reddit/search/submission/?q="
         + urllib.parse.quote(query)
-        + "&size=8&sort=desc&sort_type=created_utc"
+        + f"&size={int(size)}&sort=desc&sort_type=created_utc"
     )
     data = _http_get_json(url, timeout=6.5)
     if not isinstance(data, dict):
@@ -700,11 +710,13 @@ def _search_reddit_pullpush(
     return results
 
 
-def _search_stackexchange(comp: dict, category_keywords: set) -> list:
+def _search_stackexchange(
+    comp: dict, category_keywords: set, page_size: int = 4
+) -> list:
     query = _build_disambiguated_query(comp, "alternative")
     url = (
         "https://api.stackexchange.com/2.3/search/advanced?"
-        "order=desc&sort=relevance&site=softwarerecs&pagesize=4&filter=withbody&q="
+        f"order=desc&sort=relevance&site=softwarerecs&pagesize={int(page_size)}&filter=withbody&q="
         + urllib.parse.quote(query)
     )
     data = _http_get_json(url, timeout=6.0)
@@ -947,21 +959,6 @@ def _enrich_outreach_replies_llm(
     except Exception:
         return
 
-    compact_items = []
-    for lead in leads:
-        cm = comp_map.get((lead.get("competitor_targeted") or "").lower(), {})
-        compact_items.append(
-            {
-                "id": lead["id"],
-                "platform": lead["source_platform"],
-                "competitor": lead["competitor_targeted"],
-                "intent": lead["intent_type"],
-                "title": lead["thread_title"][:120],
-                "pain": lead["pain_snippet"][:200],
-                "our_wedge": cm.get("wedge", "")[:140],
-            }
-        )
-
     sys_prompt = (
         f"You write ultra-concise, non-spammy 3-channel outreach packs "
         f"on behalf of {startup_name or target_domain} ({target_domain}).\n"
@@ -974,42 +971,59 @@ def _enrich_outreach_replies_llm(
         f"Strict rules: NEVER invent unverified metrics, prices, or discounts not in context.\n"
         f"Return ONLY valid JSON: {{\"packs\": {{\"sl_1\": {{\"public_reply\": \"...\", \"dm_draft\": \"...\", \"cold_email_subject\": \"...\", \"cold_email_body\": \"...\"}}, ...}}}}."
     )
-    user_prompt = json.dumps({"threads": compact_items}, ensure_ascii=False)
 
-    try:
-        resp = call_llm(sys_prompt, user_prompt)
-        packs_map = (
-            (resp.get("packs") or resp.get("replies"))
-            if isinstance(resp, dict)
-            else None
-        )
-        if isinstance(packs_map, dict):
-            for lead in leads:
-                item = packs_map.get(lead["id"])
-                if isinstance(item, dict):
-                    pub = str(item.get("public_reply") or item.get("outreach_reply") or "").strip()
-                    dm = str(item.get("dm_draft") or "").strip()
-                    esub = str(item.get("cold_email_subject") or "").strip()
-                    ebody = str(item.get("cold_email_body") or "").strip()
-                    used_ai = False
-                    if len(pub) >= 25:
-                        lead["outreach_reply"] = pub
-                        used_ai = True
-                    if len(dm) >= 20:
-                        lead["dm_draft"] = dm
-                        used_ai = True
-                    if len(esub) >= 5:
-                        lead["cold_email_subject"] = esub
-                    if len(ebody) >= 35:
-                        lead["cold_email_body"] = ebody
-                        used_ai = True
-                    if used_ai:
+    chunk_size = 15
+    for start in range(0, len(leads), chunk_size):
+        chunk_leads = leads[start : start + chunk_size]
+        compact_items = []
+        for lead in chunk_leads:
+            cm = comp_map.get((lead.get("competitor_targeted") or "").lower(), {})
+            compact_items.append(
+                {
+                    "id": lead["id"],
+                    "platform": lead["source_platform"],
+                    "competitor": lead["competitor_targeted"],
+                    "intent": lead["intent_type"],
+                    "title": lead["thread_title"][:120],
+                    "pain": lead["pain_snippet"][:200],
+                    "our_wedge": cm.get("wedge", "")[:140],
+                }
+            )
+        user_prompt = json.dumps({"threads": compact_items}, ensure_ascii=False)
+        try:
+            resp = call_llm(sys_prompt, user_prompt)
+            packs_map = (
+                (resp.get("packs") or resp.get("replies"))
+                if isinstance(resp, dict)
+                else None
+            )
+            if isinstance(packs_map, dict):
+                for lead in chunk_leads:
+                    item = packs_map.get(lead["id"])
+                    if isinstance(item, dict):
+                        pub = str(item.get("public_reply") or item.get("outreach_reply") or "").strip()
+                        dm = str(item.get("dm_draft") or "").strip()
+                        esub = str(item.get("cold_email_subject") or "").strip()
+                        ebody = str(item.get("cold_email_body") or "").strip()
+                        used_ai = False
+                        if len(pub) >= 25:
+                            lead["outreach_reply"] = pub
+                            used_ai = True
+                        if len(dm) >= 20:
+                            lead["dm_draft"] = dm
+                            used_ai = True
+                        if len(esub) >= 5:
+                            lead["cold_email_subject"] = esub
+                        if len(ebody) >= 35:
+                            lead["cold_email_body"] = ebody
+                            used_ai = True
+                        if used_ai:
+                            lead["reply_provenance"] = "ai_draft"
+                    elif isinstance(item, str) and len(item.strip()) >= 25:
+                        lead["outreach_reply"] = item.strip()
                         lead["reply_provenance"] = "ai_draft"
-                elif isinstance(item, str) and len(item.strip()) >= 25:
-                    lead["outreach_reply"] = item.strip()
-                    lead["reply_provenance"] = "ai_draft"
-    except Exception as e:
-        print(f"[switch_leads] Batched outreach LLM fallback used: {e}")
+        except Exception as e:
+            print(f"[switch_leads] Batched outreach LLM fallback used: {e}")
 
 
 def find_switch_intent_leads(
@@ -1024,13 +1038,18 @@ def find_switch_intent_leads(
     use_llm_replies: bool = True,
 ) -> dict:
     """
-    Discover up to `max_leads` (default 15) live switch-intent buyer threads across
-    the top 4 competitors in parallel, with strict disambiguation for generic SaaS
-    names and SQLite caching keyed by domain + UTC date.
+    Discover up to `max_leads` (default 15; up to 30 in concierge/admin mode) live
+    switch-intent buyer threads across the top 4 competitors in parallel, with strict
+    disambiguation for generic SaaS names and SQLite caching keyed by domain + UTC date.
     """
     target_db = db_file or get_default_db_file()
     clean_dom = _clean_domain(target_domain)
     effective_date = scan_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    try:
+        effective_max = max(1, min(int(max_leads or 15), 30))
+    except (TypeError, ValueError):
+        effective_max = 15
+    concierge_depth = effective_max > 15
 
     norm_comps = []
     seen_comp = set()
@@ -1042,18 +1061,19 @@ def find_switch_intent_leads(
         if len(norm_comps) >= 4:
             break
 
-    if use_cache:
-        cached_leads = get_cached_switch_leads(clean_dom, effective_date, db_file=target_db)
-        if cached_leads is not None:
+    existing_cached = get_cached_switch_leads(clean_dom, effective_date, db_file=target_db)
+    if use_cache and existing_cached is not None:
+        if (not concierge_depth) or (len(existing_cached) >= effective_max):
+            sliced = existing_cached[:effective_max]
             ensure_switch_leads_outreach_pack(
-                cached_leads,
+                sliced,
                 startup_name=startup_name or clean_dom,
                 target_domain=clean_dom,
                 product_summary=product_summary,
                 competitors=competitors,
             )
             observed_count = sum(
-                1 for item in cached_leads if item.get("provenance_status") == "observed"
+                1 for item in sliced if item.get("provenance_status") == "observed"
             )
             return {
                 "domain": clean_dom,
@@ -1061,7 +1081,8 @@ def find_switch_intent_leads(
                 "cached": True,
                 "queries_executed": 0,
                 "observed_count": observed_count,
-                "leads": cached_leads[:max_leads],
+                "max_leads": effective_max,
+                "leads": sliced,
             }
 
     if not norm_comps:
@@ -1071,6 +1092,7 @@ def find_switch_intent_leads(
             "cached": False,
             "queries_executed": 0,
             "observed_count": 0,
+            "max_leads": effective_max,
             "leads": [],
         }
 
@@ -1079,29 +1101,35 @@ def find_switch_intent_leads(
     non_ambiguous_peers = [c["name"] for c in norm_comps if not c["ambiguous"]]
     fallback_peer = non_ambiguous_peers[0] if non_ambiguous_peers else (startup_name or "")
 
+    hn_patterns = list(INTENT_PATTERNS) + ([("switch", "Switch Intent")] if concierge_depth else [])
+    reddit_patterns = list(INTENT_PATTERNS) if concierge_depth else list(INTENT_PATTERNS[:3])
+    hn_hits = 15 if concierge_depth else 8
+    reddit_size = 15 if concierge_depth else 8
+    se_pagesize = 8 if concierge_depth else 4
+
     tasks = []
     for comp in norm_comps:
         peer = fallback_peer if fallback_peer.lower() != comp["name"].lower() else ""
-        for kw, label in INTENT_PATTERNS:
+        for kw, label in hn_patterns:
             tasks.append(("hn", comp, kw, label, peer))
-        for kw, label in INTENT_PATTERNS[:3]:
+        for kw, label in reddit_patterns:
             tasks.append(("reddit", comp, kw, label, peer))
         tasks.append(("se", comp, "alternative", "Alternative Search", peer))
 
     raw_candidates = []
-    with ThreadPoolExecutor(max_workers=10) as ex:
+    with ThreadPoolExecutor(max_workers=12 if concierge_depth else 10) as ex:
         futures = []
         for source, comp, kw, label, peer in tasks:
             if source == "hn":
                 futures.append(
-                    ex.submit(_search_hn_algolia, comp, kw, label, category_keywords, peer)
+                    ex.submit(_search_hn_algolia, comp, kw, label, category_keywords, peer, hn_hits)
                 )
             elif source == "reddit":
                 futures.append(
-                    ex.submit(_search_reddit_pullpush, comp, kw, label, category_keywords, peer)
+                    ex.submit(_search_reddit_pullpush, comp, kw, label, category_keywords, peer, reddit_size)
                 )
             elif source == "se":
-                futures.append(ex.submit(_search_stackexchange, comp, category_keywords))
+                futures.append(ex.submit(_search_stackexchange, comp, category_keywords, se_pagesize))
 
         for fut in as_completed(futures):
             try:
@@ -1130,14 +1158,14 @@ def find_switch_intent_leads(
         buckets.setdefault(item["competitor_targeted"], []).append(item)
 
     selected = []
-    while len(selected) < max_leads:
+    while len(selected) < effective_max:
         added_in_round = False
         for c in norm_comps:
             b = buckets.get(c["name"], [])
             if b:
                 selected.append(b.pop(0))
                 added_in_round = True
-                if len(selected) >= max_leads:
+                if len(selected) >= effective_max:
                     break
         if not added_in_round:
             break
@@ -1170,7 +1198,11 @@ def find_switch_intent_leads(
             lead["cold_email_body"] = pack["cold_email_body"]
             lead["reply_provenance"] = "template_draft"
 
-    if final_leads:
+    if final_leads and (
+        (not use_cache)
+        or (existing_cached is None)
+        or (len(final_leads) >= len(existing_cached))
+    ):
         set_cached_switch_leads(
             clean_dom,
             effective_date,
@@ -1188,6 +1220,7 @@ def find_switch_intent_leads(
         "cached": False,
         "queries_executed": len(tasks),
         "observed_count": observed_count,
+        "max_leads": effective_max,
         "leads": final_leads,
     }
 
@@ -1203,6 +1236,7 @@ if __name__ == "__main__":
         help="Comma-separated list of up to 4 competitors (e.g. Jira,Asana,ClickUp,Monday)",
     )
     parser.add_argument("--summary", default="", help="1-sentence product summary")
+    parser.add_argument("--max-leads", type=int, default=15, help="Max leads to return (1-30)")
     parser.add_argument("--nocache", action="store_true", help="Bypass SQLite date cache")
     parser.add_argument("--no-llm", action="store_true", help="Use template outreach replies")
     args = parser.parse_args()
@@ -1212,6 +1246,7 @@ if __name__ == "__main__":
         target_domain=args.domain,
         competitors=comps,
         product_summary=args.summary,
+        max_leads=args.max_leads,
         use_cache=not args.nocache,
         use_llm_replies=not args.no_llm,
     )
