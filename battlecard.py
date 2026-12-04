@@ -31,15 +31,36 @@ def _esc(val) -> str:
 
 def _is_observed(status: str) -> bool:
     s = str(status or "").lower()
-    return "observed" in s and "unverified" not in s and "inferred" not in s
+    return "observed" in s and "unverified" not in s and "inferred" not in s and "quote-only" not in s
 
 
-def _ensure_inferred_label(text: str, observed: bool) -> str:
+def _is_quote_only(status: str) -> bool:
+    return "quote-only" in str(status or "").lower()
+
+
+def _status_meta(status: str) -> tuple[str, str, str, str]:
+    """Returns (css_class, full_badge_label, short_label, hex_color)."""
+    if _is_observed(status):
+        return "badge-obs", "✓ OBSERVED", "Observed", "#059669"
+    if _is_quote_only(status):
+        return "badge-quote", "✓ QUOTE-ONLY (VERIFIED ON PAGE)", "Quote-Only (Verified on Page)", "#0369A1"
+    return "badge-inf", "⚠ UNVERIFIED", "Unverified", "#B45309"
+
+
+def _ensure_inferred_label(text: str, status_or_observed) -> str:
+    if isinstance(status_or_observed, bool):
+        is_obs = status_or_observed
+        is_qo = False
+    else:
+        is_obs = _is_observed(status_or_observed)
+        is_qo = _is_quote_only(status_or_observed)
     t = str(text or "").strip()
+    if is_qo:
+        return t or "Quote-only / Contact Sales (verified on page)"
     if not t:
-        return "[Unverified / Inferred] Contact sales / undisclosed" if not observed else "Not listed"
-    if not observed and "[unverified" not in t.lower() and "inferred" not in t.lower():
-        return f"[Unverified / Inferred] {t}"
+        return "[Unverified] Public pricing undisclosed" if not is_obs else "Not listed"
+    if not is_obs and "[unverified" not in t.lower() and "inferred" not in t.lower():
+        return f"[Unverified] {t}"
     return t
 
 
@@ -52,9 +73,10 @@ def build_exportable_comparison_table_html(scan_data: dict) -> str:
     domain = _esc(scan_data.get("domain") or "")
     check_date = _esc(scan_data.get("check_date") or "")
     p_strat = scan_data.get("pricing_and_packaging_strategy") or {}
-    us_observed = _is_observed(p_strat.get("pricing_verification_status"))
-    us_price = _esc(_ensure_inferred_label(p_strat.get("current_or_inferred_model"), us_observed))
-    us_badge = "OBSERVED" if us_observed else "UNVERIFIED / INFERRED"
+    us_status = str(p_strat.get("pricing_verification_status") or "unverified")
+    _, _, us_short, us_color = _status_meta(us_status)
+    us_price = _esc(_ensure_inferred_label(p_strat.get("current_or_inferred_model"), us_status))
+    us_badge = us_short.upper()
     us_summary = _esc(scan_data.get("core_product_summary") or "")
     us_wedge = _esc(p_strat.get("recommended_pricing_wedge") or "")
 
@@ -67,7 +89,7 @@ def build_exportable_comparison_table_html(scan_data: dict) -> str:
             f'<span style="font-size:11px;font-weight:500;color:#047857;">{domain}</span></td>'
             f'<td style="padding:10px 12px;border:1px solid #D1D5DB;font-size:12px;">'
             f'<strong>{us_price}</strong><br>'
-            f'<span style="font-size:10px;font-weight:700;color:{"#059669" if us_observed else "#B45309"};">[{us_badge}]</span></td>'
+            f'<span style="font-size:10px;font-weight:700;color:{us_color};">[{us_badge}]</span></td>'
             f'<td style="padding:10px 12px;border:1px solid #D1D5DB;font-size:12px;">{us_summary}</td>'
             f'<td style="padding:10px 12px;border:1px solid #D1D5DB;font-size:12px;color:#065F46;">Baseline reference</td>'
             f'<td style="padding:10px 12px;border:1px solid #D1D5DB;font-size:12px;font-weight:600;color:#047857;">{us_wedge}</td>'
@@ -78,10 +100,10 @@ def build_exportable_comparison_table_html(scan_data: dict) -> str:
     for c in comps:
         if not isinstance(c, dict):
             continue
-        obs = _is_observed(c.get("verification_status"))
-        price_txt = _esc(_ensure_inferred_label(c.get("pricing_model_and_cost"), obs))
-        badge_txt = "OBSERVED" if obs else "UNVERIFIED / INFERRED"
-        badge_color = "#059669" if obs else "#B45309"
+        c_status = str(c.get("verification_status") or "unverified")
+        _, _, c_short, badge_color = _status_meta(c_status)
+        price_txt = _esc(_ensure_inferred_label(c.get("pricing_model_and_cost"), c_status))
+        badge_txt = c_short.upper()
         src = str(c.get("pricing_source") or "").strip()
         src_html = (
             f'<br><a href="{_esc(src)}" style="font-size:10px;color:#4B5563;">{_esc(src)}</a>'
@@ -127,11 +149,10 @@ def render_battlecard_html(
     verdict = _esc(scan_data.get("red_team_cso_verdict") or "")
 
     p_strat = scan_data.get("pricing_and_packaging_strategy") or {}
-    us_observed = _is_observed(p_strat.get("pricing_verification_status"))
-    us_price = _esc(_ensure_inferred_label(p_strat.get("current_or_inferred_model"), us_observed))
+    us_status = str(p_strat.get("pricing_verification_status") or "unverified")
+    us_badge_cls, us_badge_lbl, us_short_lbl, _ = _status_meta(us_status)
+    us_price = _esc(_ensure_inferred_label(p_strat.get("current_or_inferred_model"), us_status))
     us_src = str(p_strat.get("pricing_source") or f"https://{scan_data.get('domain', '')}/pricing")
-    us_badge_cls = "badge-obs" if us_observed else "badge-inf"
-    us_badge_lbl = "✓ OBSERVED" if us_observed else "⚠ UNVERIFIED / INFERRED"
     benchmark = _esc(p_strat.get("market_pricing_benchmark") or "")
     wedge = _esc(p_strat.get("recommended_pricing_wedge") or "")
 
@@ -163,10 +184,9 @@ def render_battlecard_html(
     for c in comps[:4]:
         if not isinstance(c, dict):
             continue
-        obs = _is_observed(c.get("verification_status"))
-        price_txt = _esc(_ensure_inferred_label(c.get("pricing_model_and_cost"), obs))
-        b_cls = "badge-obs" if obs else "badge-inf"
-        b_lbl = "✓ OBSERVED" if obs else "⚠ UNVERIFIED / INFERRED"
+        c_status = str(c.get("verification_status") or "unverified")
+        b_cls, b_lbl, _, _ = _status_meta(c_status)
+        price_txt = _esc(_ensure_inferred_label(c.get("pricing_model_and_cost"), c_status))
         src = str(c.get("pricing_source") or "").strip()
         src_html = (
             f'<div class="src-line mono"><a href="{_esc(src)}" target="_blank" rel="noopener">{_esc(src)}</a></div>'
@@ -194,6 +214,12 @@ def render_battlecard_html(
 
     signal_cards = []
     for lead in observed_leads[:4]:
+        recency_lbl = str(lead.get("recency_label") or "").strip()
+        is_stale = bool(lead.get("is_stale"))
+        age_pill = ""
+        if recency_lbl:
+            age_cls = "badge-inf" if is_stale else "badge-quote"
+            age_pill = f' <span class="{age_cls}">{_esc(recency_lbl)}</span>'
         signal_cards.append(
             f"""
             <div class="signal-item">
@@ -201,7 +227,7 @@ def render_battlecard_html(
                 <span class="badge-obs">✓ OBSERVED</span>
                 <span>{_esc(lead.get("source_platform"))}</span> ·
                 <span>vs. {_esc(lead.get("competitor_targeted"))}</span> ·
-                <span>{_esc(lead.get("published_date"))}</span>
+                <span>{_esc(lead.get("published_date"))}</span>{age_pill}
               </div>
               <div class="signal-title">{_esc(lead.get("thread_title"))}</div>
               <div class="signal-quote">"{_esc(lead.get("pain_snippet"))}"</div>
@@ -227,16 +253,17 @@ def render_battlecard_html(
         "",
         "| Vendor | Pricing & Provenance | Core Strength | Exploitable Gap | Sales Displacement Wedge |",
         "| --- | --- | --- | --- | --- |",
-        f"| **{scan_data.get('startup_name') or scan_data.get('domain')} (Us)** | {_ensure_inferred_label(p_strat.get('current_or_inferred_model'), us_observed)} ({'Observed' if us_observed else 'Unverified / Inferred'}) | {scan_data.get('core_product_summary', '')} | Baseline | {p_strat.get('recommended_pricing_wedge', '')} |",
+        f"| **{scan_data.get('startup_name') or scan_data.get('domain')} (Us)** | {_ensure_inferred_label(p_strat.get('current_or_inferred_model'), us_status)} ({us_short_lbl}) | {scan_data.get('core_product_summary', '')} | Baseline | {p_strat.get('recommended_pricing_wedge', '')} |",
     ]
     for c in comps[:4]:
         if not isinstance(c, dict):
             continue
-        obs = _is_observed(c.get("verification_status"))
-        ptxt = _ensure_inferred_label(c.get("pricing_model_and_cost"), obs).replace("|", "/")
+        c_status = str(c.get("verification_status") or "unverified")
+        _, _, c_short_lbl, _ = _status_meta(c_status)
+        ptxt = _ensure_inferred_label(c.get("pricing_model_and_cost"), c_status).replace("|", "/")
         md_lines.append(
             f"| **{c.get('competitor_name', '')}** (`{c.get('competitor_domain', '')}`) | "
-            f"{ptxt} ({'Observed' if obs else 'Unverified / Inferred'}) | "
+            f"{ptxt} ({c_short_lbl}) | "
             f"{str(c.get('core_product_strength', '')).replace('|', '/')} | "
             f"{str(c.get('exploitable_product_gap', '')).replace('|', '/')} | "
             f"{str(c.get('sales_displacement_wedge', '')).replace('|', '/')} |"
@@ -302,14 +329,23 @@ def render_battlecard_html(
     </section>
     """
 
+    is_multi_section = bool(comparison_copy_section and (signal_cards or len(comps) >= 3))
     analytics_tag = "" if client_mode else get_analytics_tag()
     page_title = (
-        f"{startup} — Executive Competitive Battlecard"
+        (
+            f"{startup} — Executive Competitive Battlecard & Positioning Dossier"
+            if is_multi_section
+            else f"{startup} — Executive Competitive Battlecard"
+        )
         if client_mode
-        else f"{startup} — 1-Page Sales Battlecard | Star Intel"
+        else (
+            f"{startup} — Executive Sales Battlecard (1–2 Page Dossier) | Star Intel"
+            if is_multi_section
+            else f"{startup} — 1-Page Sales Battlecard | Star Intel"
+        )
     )
     toolbar_left_html = (
-        f'<span class="mono" style="font-weight:700;color:#A7F3D0;">EXECUTIVE CLIENT BATTLECARD • {startup}</span>'
+        f'<span class="mono" style="font-weight:700;color:#A7F3D0;">EXECUTIVE CLIENT DOSSIER • {startup}</span>'
         if client_mode
         else (
             f'<a href="/" class="tb-btn">← Back to Studio</a>'
@@ -317,23 +353,37 @@ def render_battlecard_html(
         )
     )
     brand_row_html = (
-        f'EXECUTIVE COMPETITIVE BRIEFING // {domain.upper() if domain else startup.upper()}'
+        f'EXECUTIVE COMPETITIVE DOSSIER // {domain.upper() if domain else startup.upper()}'
         if client_mode
-        else '<span class="brand-mark">SI</span> STAR INTEL // 1-PAGE FIELD SALES BATTLECARD'
+        else (
+            '<span class="brand-mark">SI</span> STAR INTEL // EXECUTIVE SALES BATTLECARD (1–2 PAGE DOSSIER)'
+            if is_multi_section
+            else '<span class="brand-mark">SI</span> STAR INTEL // 1-PAGE FIELD SALES BATTLECARD'
+        )
+    )
+    sheet_h1_title = (
+        f"{startup} — Executive Competitive Battlecard &amp; Positioning Dossier"
+        if is_multi_section
+        else f"{startup} — Us vs. Them Competitive Battlecard"
+    )
+    print_btn_label = (
+        "🖨️ Save PDF / Print (1–2 Pages)"
+        if is_multi_section
+        else "🖨️ Save 1-Page PDF / Print"
     )
     meta_box_html = (
         f"""
         <div><strong>Target Domain:</strong> {domain}</div>
         <div><strong>Verified Date:</strong> {check_date} UTC</div>
         <div><strong>Coverage:</strong> {min(len(comps), 4)} Rivals Audited</div>
-        <div><strong>Provenance:</strong> ✓ Observed vs. ⚠ [Unverified / Inferred]</div>
+        <div><strong>Provenance:</strong> ✓ Observed · ✓ Quote-Only · ⚠ Unverified</div>
         """
         if client_mode
         else f"""
         <div><strong>Target Domain:</strong> {domain}</div>
         <div><strong>Checked:</strong> {check_date} UTC</div>
         <div><strong>Scan ID:</strong> {_esc(scan_id)}</div>
-        <div><strong>Provenance:</strong> ✓ Observed vs. ⚠ [Unverified / Inferred]</div>
+        <div><strong>Provenance:</strong> ✓ Observed · ✓ Quote-Only · ⚠ Unverified</div>
         """
     )
     footer_left_html = (
@@ -606,6 +656,16 @@ def render_battlecard_html(
     padding: 1px 6px;
     border-radius: 4px;
   }}
+  .badge-quote {{
+    display: inline-block;
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #0369A1;
+    background: #F0F9FF;
+    border: 1px solid #BAE6FD;
+    padding: 1px 6px;
+    border-radius: 4px;
+  }}
   .src-line {{
     font-size: 9.5px;
     color: var(--muted);
@@ -748,11 +808,12 @@ def render_battlecard_html(
   @media print {{
     @page {{
       size: letter landscape;
-      margin: 0.3in;
+      margin: 0.24in 0.28in;
     }}
     body {{
       background: #FFFFFF !important;
-      font-size: 9.5pt;
+      font-size: 8.2pt;
+      line-height: 1.26;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }}
@@ -766,23 +827,106 @@ def render_battlecard_html(
       box-shadow: none;
     }}
     .sheet-header {{
-      padding-bottom: 8px;
-      margin-bottom: 10px;
+      padding-bottom: 5px;
+      margin-bottom: 7px;
+      gap: 10px;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }}
-    .sheet-header h1 {{ font-size: 17pt; }}
-    .sheet-sub {{ font-size: 9pt; }}
-    .anchor-grid {{ gap: 8px; margin-bottom: 10px; }}
-    .anchor-card {{ padding: 7px 10px; font-size: 8.5pt; }}
-    table {{ font-size: 8.5pt; }}
-    th {{ padding: 6px 8px; font-size: 8pt; }}
-    td {{ padding: 6px 8px; }}
-    tr {{ break-inside: avoid; }}
-    .signals-grid {{ gap: 7px; }}
-    .signal-item {{ padding: 6px 8px; font-size: 8pt; }}
-    .signal-quote {{ font-size: 7.8pt; }}
-    .cso-box {{ padding: 7px 10px; font-size: 8.5pt; }}
-    .card-section {{ margin-bottom: 8px; }}
-    .table-wrap {{ margin-bottom: 10px; }}
+    .brand-row {{ font-size: 7.5pt; letter-spacing: 0.5px; }}
+    .brand-mark {{ width: 16px; height: 16px; font-size: 7.5pt; }}
+    .sheet-header h1 {{ font-size: 13.5pt; margin: 2px 0; }}
+    .sheet-sub {{ font-size: 7.8pt; line-height: 1.25; }}
+    .meta-box {{ font-size: 7.3pt; line-height: 1.3; }}
+    .section-heading {{
+      font-size: 7.2pt;
+      margin-bottom: 3px;
+      break-after: avoid;
+      page-break-after: avoid;
+    }}
+    .anchor-grid {{
+      gap: 6px;
+      margin-bottom: 7px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }}
+    .anchor-card {{
+      padding: 5px 8px;
+      border-radius: 6px;
+      font-size: 7.6pt;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }}
+    .anchor-card div {{ font-size: 7.6pt !important; }}
+    .table-wrap {{
+      overflow: visible !important;
+      border-radius: 5px;
+      margin-bottom: 8px;
+    }}
+    table {{ font-size: 7.4pt; line-height: 1.24; }}
+    thead {{ display: table-header-group; }}
+    th {{ padding: 4px 6px; font-size: 7pt; }}
+    td {{ padding: 4px 6px; }}
+    tr {{ break-inside: avoid; page-break-inside: avoid; }}
+    .vendor-name {{ font-size: 7.8pt; }}
+    .vendor-dom, .src-line {{ font-size: 6.7pt; margin-top: 1px; }}
+    .price-text {{ margin-bottom: 2px; }}
+    .badge-obs, .badge-inf, .badge-quote {{ font-size: 6.6pt; padding: 0.5px 4px; }}
+    .copy-panel {{
+      padding: 6px 9px;
+      border-radius: 6px;
+      margin-bottom: 7px;
+      break-inside: auto;
+      page-break-inside: auto;
+    }}
+    .copy-panel-head {{
+      margin-bottom: 4px;
+      break-after: avoid;
+      page-break-after: avoid;
+    }}
+    .copy-hero-box {{
+      padding: 5px 8px;
+      margin-bottom: 5px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }}
+    .copy-hero-title {{ font-size: 9pt; margin-bottom: 1px; }}
+    .copy-hero-sub {{ font-size: 7.5pt; }}
+    .copy-two-col {{ gap: 7px; }}
+    .copy-point, .obj-item {{
+      padding: 4px 6px;
+      margin-bottom: 4px;
+      font-size: 7.3pt;
+      line-height: 1.24;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }}
+    .signals-grid {{ gap: 6px; }}
+    .signal-item {{
+      padding: 4px 7px;
+      font-size: 7.3pt;
+      line-height: 1.24;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }}
+    .signal-meta {{ font-size: 6.7pt; margin-bottom: 2px; }}
+    .signal-quote {{ font-size: 7pt; margin-bottom: 1px; }}
+    .signal-url {{ font-size: 6.5pt; }}
+    .cso-box {{
+      padding: 5px 8px;
+      font-size: 7.5pt;
+      line-height: 1.24;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }}
+    .card-section {{ margin-bottom: 6px; }}
+    .sheet-footer {{
+      margin-top: 5px;
+      padding-top: 4px;
+      font-size: 6.8pt;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }}
     a {{ color: inherit !important; text-decoration: none !important; }}
   }}
 </style>
@@ -812,7 +956,7 @@ def render_battlecard_html(
         <span class="copy-tip" role="status"></span>
       </span>
       <button type="button" class="tb-btn tb-btn-primary" onclick="window.print()">
-        🖨️ Save 1-Page PDF / Print
+        {print_btn_label}
       </button>
     </div>
   </div>
@@ -823,7 +967,7 @@ def render_battlecard_html(
         <div class="brand-row mono">
           {brand_row_html}
         </div>
-        <h1>{startup} — Us vs. Them Competitive Battlecard</h1>
+        <h1>{sheet_h1_title}</h1>
         <div class="sheet-sub">{summary}</div>
       </div>
       <div class="meta-box mono">

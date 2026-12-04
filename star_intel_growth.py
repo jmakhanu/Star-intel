@@ -199,6 +199,408 @@ def _clean_sentence(text: str) -> str:
     return t
 
 
+# ---------------------------------------------------------------------------
+# Strict Anti-Hallucination Pricing Provenance Gate
+# ---------------------------------------------------------------------------
+
+_PRICE_TOKEN_RE = re.compile(
+    r"(?:"
+    r"([$€£])\s*(\d[\d,]*(?:\.\d{1,2})?)\s*([kKmM])?(?![\d%])"
+    r"|"
+    r"\b(\d[\d,]*(?:\.\d{1,2})?)\s*(USD|EUR|GBP)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_PRICE_PHRASE_RE = re.compile(
+    r"(?:\b(?:starting\s+at|starts?\s+at|from|at|for|only|just|around|about|up\s+to|under|below)\s+)?"
+    r"(?:[$€£]\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmM])?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:USD|EUR|GBP)\b)"
+    r"(?:\s*(?:-|–|—|to)\s*(?:[$€£]\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmM])?|\d[\d,]*(?:\.\d{1,2})?\s*(?:USD|EUR|GBP)))?"
+    r"(?:\s*(?:/|\bper\s+)(?:mo(?:nth)?|yr|year|annum|seat|user|member|agent|workspace|credit|audit|org)(?:\s*/\s*(?:mo(?:nth)?|yr|year))?)*",
+    re.IGNORECASE,
+)
+
+_QUOTE_ONLY_PATTERNS = [
+    r"\bcontact\s+(?:us\s+for\s+)?sales\b",
+    r"\bcontact\s+us\s+for\s+(?:a\s+)?(?:quote|pricing|custom)\b",
+    r"\bcustom\s+pricing\b",
+    r"\bcustom\s+quote\b",
+    r"\brequest\s+(?:a\s+)?(?:quote|pricing|demo)\b",
+    r"\bbook\s+(?:a\s+)?demo\b",
+    r"\bschedule\s+(?:a\s+)?demo\b",
+    r"\btalk\s+to\s+sales\b",
+    r"\bspeak\s+(?:with|to)\s+sales\b",
+    r"\bget\s+(?:a\s+)?(?:custom\s+)?quote\b",
+    r"\bpricing\s+(?:available\s+)?upon\s+request\b",
+    r"\bget\s+pricing\b",
+]
+
+_BLOCKED_PAGE_PATTERNS = [
+    r"\b403\s+forbidden\b",
+    r"\b404\s+not\s+found\b",
+    r"\bpage\s+not\s+found\b",
+    r"\baccess\s+denied\b",
+    r"\benable\s+javascript\b",
+    r"\bjavascript\s+is\s+(?:required|disabled)\b",
+    r"\bjust\s+a\s+moment\b",
+    r"\bchecking\s+your\s+browser\b",
+    r"\battention\s+required!\s*\|\s*cloudflare\b",
+    r"\bverify\s+you\s+are\s+human\b",
+]
+
+_BILLING_UNIT_PHRASES = [
+    "free tier",
+    "free plan",
+    "open source",
+    "open-source",
+    "freemium",
+    "usage-based",
+    "pay-as-you-go",
+    "pay as you go",
+    "per seat",
+    "per user",
+    "per credit",
+    "per agent",
+]
+
+_PUBLIC_PRICE_CONTEXT_RE = re.compile(
+    r"(?:[$€£]\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmM])?(?:\s*(?:/|\bper\s+)(?:mo|month|yr|year|seat|user|member|agent|credit|workspace))|"
+    r"(?:month|monthly|year|yearly|annual|annually|billed|plan|tier|starter|pro|team|business|growth|scale).{0,60}[$€£]\s*\d[\d,]*|"
+    r"[$€£]\s*\d[\d,]*.{0,60}(?:month|monthly|year|yearly|annual|annually|billed|per\s+seat|per\s+user|/mo|/yr))",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _normalize_numeric_amount(num_str: str, suffix: str = "") -> str:
+    cleaned = str(num_str or "").replace(",", "").strip()
+    try:
+        val = float(cleaned)
+    except ValueError:
+        return cleaned.lower()
+    suf = (suffix or "").strip().lower()
+    if suf == "k":
+        val *= 1000.0
+    elif suf == "m":
+        val *= 1_000_000.0
+    if abs(val - round(val)) < 1e-9:
+        return str(int(round(val)))
+    return f"{val:.2f}".rstrip("0").rstrip(".")
+
+
+def extract_dollar_tokens(text: str) -> list[dict]:
+    """Extracts explicit currency/price amounts from a string."""
+    tokens = []
+    if not text:
+        return tokens
+    for m in _PRICE_TOKEN_RE.finditer(str(text)):
+        if m.group(1):
+            sym = m.group(1)
+            raw_num = m.group(2)
+            suf = m.group(3) or ""
+        else:
+            raw_num = m.group(4)
+            sym = (m.group(5) or "USD").upper()
+            suf = ""
+        tokens.append(
+            {
+                "raw": m.group(0).strip(),
+                "symbol": sym,
+                "raw_num": raw_num,
+                "suffix": suf,
+                "norm_amount": _normalize_numeric_amount(raw_num, suf),
+            }
+        )
+    return tokens
+
+
+def _token_present_verbatim(tok: dict, page_text: str) -> bool:
+    """
+    Returns True ONLY if the exact currency + numeric figure appears verbatim
+    in `page_text` (no substring collision like $99 matching $990).
+    """
+    if not page_text or not tok:
+        return False
+    sym = tok["symbol"]
+    raw_num = tok["raw_num"]
+    suf = tok.get("suffix") or ""
+    norm_amt = tok["norm_amount"]
+
+    # Build exact numeric variants for the same value (e.g., 1500 <-> 1,500; 15k <-> 15,000)
+    num_variants = {raw_num, raw_num.replace(",", "")}
+    if norm_amt.isdigit():
+        iv = int(norm_amt)
+        num_variants.add(str(iv))
+        if iv >= 1000:
+            num_variants.add(f"{iv:,}")
+            if iv % 1000 == 0:
+                num_variants.add(f"{iv // 1000}k")
+    if suf:
+        num_variants.add(f"{raw_num}{suf}")
+        num_variants.add(f"{raw_num} {suf}")
+
+    if sym in ("$", "€", "£"):
+        sym_re = re.escape(sym)
+        for nv in num_variants:
+            pat = rf"{sym_re}\s*{re.escape(nv)}(?![\d])"
+            if re.search(pat, page_text, flags=re.IGNORECASE):
+                return True
+        # Also allow "<num> USD" if symbol was "$"
+        if sym == "$":
+            for nv in num_variants:
+                pat = rf"(?<!\d){re.escape(nv)}\s*USD\b"
+                if re.search(pat, page_text, flags=re.IGNORECASE):
+                    return True
+    else:
+        for nv in num_variants:
+            pat = rf"(?<!\d){re.escape(nv)}\s*{re.escape(sym)}\b"
+            if re.search(pat, page_text, flags=re.IGNORECASE):
+                return True
+            if sym == "USD":
+                pat_d = rf"\$\s*{re.escape(nv)}(?![\d])"
+                if re.search(pat_d, page_text, flags=re.IGNORECASE):
+                    return True
+    return False
+
+
+def is_usable_pricing_page(page_text: str) -> bool:
+    """Detects whether scraped page text contains real rendered content vs. error/block/JS-shell."""
+    raw = str(page_text or "").strip()
+    if len(raw) < 60:
+        return False
+    if raw.startswith("Context for "):
+        return False
+    low = raw.lower()
+    # If page clearly contains public dollar pricing or quote-only sales copy with substantial content,
+    # treat as usable even if footer mentions Cloudflare etc.
+    has_price_or_quote = bool(_PUBLIC_PRICE_CONTEXT_RE.search(raw)) or any(
+        re.search(p, low) for p in _QUOTE_ONLY_PATTERNS
+    )
+    if has_price_or_quote and len(raw) >= 120:
+        return True
+    # Otherwise reject obvious error / bot-block / JS-only shells
+    for pat in _BLOCKED_PAGE_PATTERNS:
+        if re.search(pat, low):
+            return False
+    return True
+
+
+def has_quote_only_signal(page_text: str) -> bool:
+    low = str(page_text or "").lower()
+    return any(re.search(p, low) for p in _QUOTE_ONLY_PATTERNS)
+
+
+def fetch_live_pricing_text(url: str, timeout: float = 9.0) -> tuple[str, bool]:
+    """
+    Fetches live HTML/text for a pricing_source URL (Jina reader first, direct HTTP fallback).
+    Returns (cleaned_text, fetched_and_usable).
+    """
+    target = str(url or "").strip()
+    if not target:
+        return "", False
+    if not target.startswith("http"):
+        target = "https://" + target.lstrip("/")
+
+    text = fetch_web_signal(target)
+    if is_usable_pricing_page(text):
+        return text, True
+
+    # Direct HTTP fallback (strips script/style/HTML tags)
+    try:
+        req = urllib.request.Request(
+            target,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                ),
+                "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw_html = resp.read().decode("utf-8", errors="ignore")[:120_000]
+        cleaned = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", raw_html, flags=re.I | re.S)
+        cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()[:12_000]
+        if is_usable_pricing_page(cleaned):
+            return cleaned, True
+        return cleaned, False
+    except Exception:
+        return text if not str(text).startswith("Context for ") else "", False
+
+
+def verify_pricing_against_scraped_text(
+    pricing_claim: str,
+    scraped_text: str,
+    page_fetched: bool = True,
+) -> dict:
+    """
+    Strict Anti-Hallucination Provenance Gate:
+    - NEVER marks pricing as 'observed' unless every claimed dollar figure (or verbatim
+      billing unit when no dollar figure is claimed) appears verbatim in `scraped_text`.
+    - Labels quote-only pages ('Contact Sales' / 'Custom pricing' with no public dollar tiers)
+      as 'quote-only (verified on page)' and strips any hallucinated dollar figures.
+    - Labels JS-rendered, blocked, unreachable, or mismatched claims as 'unverified' and
+      strips hallucinated dollar figures.
+    """
+    raw_claim = re.sub(
+        r"^\s*\[?\s*(?:unverified|inferred)[^\]]*\]?\s*[:\-–]?\s*",
+        "",
+        str(pricing_claim or "").strip(),
+        flags=re.IGNORECASE,
+    ).strip()
+
+    claimed_tokens = extract_dollar_tokens(raw_claim)
+    usable = bool(page_fetched) and is_usable_pricing_page(scraped_text)
+
+    if not usable:
+        return {
+            "status": "unverified",
+            "pricing_text": (
+                "[Unverified] Public pricing not observed (page JS-rendered, blocked, or undisclosed)"
+            ),
+            "verified_tokens": [],
+            "missing_tokens": [t["raw"] for t in claimed_tokens],
+            "reason": "scraped_page_unavailable_or_blocked",
+        }
+
+    page_has_public_prices = bool(_PUBLIC_PRICE_CONTEXT_RE.search(scraped_text))
+    page_quote_only = has_quote_only_signal(scraped_text) and not page_has_public_prices
+
+    if claimed_tokens:
+        verified = [t for t in claimed_tokens if _token_present_verbatim(t, scraped_text)]
+        missing = [t for t in claimed_tokens if not _token_present_verbatim(t, scraped_text)]
+
+        if not missing:
+            # Also verify billing unit presence when claim mentions a recurring/seat unit
+            claim_low = raw_claim.lower()
+            page_low = scraped_text.lower()
+            unit_ok = True
+            if any(u in claim_low for u in ("/mo", "per month", "monthly")):
+                unit_ok = bool(re.search(r"(?:/mo\b|month|monthly|billed)", page_low))
+            elif any(u in claim_low for u in ("/yr", "per year", "annual")):
+                unit_ok = bool(re.search(r"(?:/yr\b|year|yearly|annual)", page_low))
+
+            if unit_ok:
+                return {
+                    "status": "observed",
+                    "pricing_text": raw_claim,
+                    "verified_tokens": [t["raw"] for t in verified],
+                    "missing_tokens": [],
+                    "reason": "verbatim_price_verified_on_page",
+                }
+            return {
+                "status": "unverified",
+                "pricing_text": (
+                    "[Unverified] Billing unit could not be verified verbatim on fetched pricing page"
+                ),
+                "verified_tokens": [t["raw"] for t in verified],
+                "missing_tokens": ["billing_unit"],
+                "reason": "billing_unit_mismatch",
+            }
+
+        # At least one claimed dollar figure was NOT found verbatim on the scraped page!
+        if page_quote_only:
+            return {
+                "status": "quote-only (verified on page)",
+                "pricing_text": "Quote-only / Contact Sales (verified on page)",
+                "verified_tokens": [],
+                "missing_tokens": [t["raw"] for t in missing],
+                "reason": "invented_price_replaced_with_verified_quote_only",
+            }
+        return {
+            "status": "unverified",
+            "pricing_text": (
+                "[Unverified] Claimed pricing not found verbatim on fetched pricing page"
+            ),
+            "verified_tokens": [t["raw"] for t in verified],
+            "missing_tokens": [t["raw"] for t in missing],
+            "reason": "claimed_dollar_figure_not_in_scraped_text",
+        }
+
+    # No dollar figures in claim
+    if page_quote_only:
+        return {
+            "status": "quote-only (verified on page)",
+            "pricing_text": "Quote-only / Contact Sales (verified on page)",
+            "verified_tokens": [],
+            "missing_tokens": [],
+            "reason": "quote_only_verified_on_page",
+        }
+
+    claim_low = raw_claim.lower()
+    page_low = scraped_text.lower()
+    matched_units = [
+        phrase for phrase in _BILLING_UNIT_PHRASES
+        if phrase in claim_low and phrase in page_low
+    ]
+    if matched_units:
+        return {
+            "status": "observed",
+            "pricing_text": raw_claim,
+            "verified_tokens": matched_units,
+            "missing_tokens": [],
+            "reason": "verbatim_billing_unit_verified_on_page",
+        }
+
+    if has_quote_only_signal(scraped_text) and any(
+        k in claim_low for k in ("contact", "custom", "quote", "sales", "demo", "enterprise")
+    ):
+        return {
+            "status": "quote-only (verified on page)",
+            "pricing_text": "Quote-only / Contact Sales (verified on page)",
+            "verified_tokens": [],
+            "missing_tokens": [],
+            "reason": "quote_only_verified_on_page",
+        }
+
+    return {
+        "status": "unverified",
+        "pricing_text": (
+            f"[Unverified] {raw_claim}"
+            if raw_claim
+            else "[Unverified] Public pricing undisclosed on fetched page"
+        ),
+        "verified_tokens": [],
+        "missing_tokens": [],
+        "reason": "no_verbatim_price_or_unit_found",
+    }
+
+
+def strip_unverified_dollar_claims(
+    text: str,
+    allowed_amounts: set[str] | None = None,
+) -> str:
+    """
+    Removes or neutralizes fabricated / unverified dollar price claims from sales wedges,
+    comparison copy, and outreach drafts so unverified target prices never contradict across rows.
+    Preserves any dollar amount explicitly present in `allowed_amounts` (normalized digits).
+    """
+    s = str(text or "")
+    if not s or not _PRICE_TOKEN_RE.search(s):
+        return s
+
+    allowed = set(allowed_amounts or ())
+
+    def _replace_phrase(match: re.Match) -> str:
+        phrase = match.group(0)
+        toks = extract_dollar_tokens(phrase)
+        if toks and all(t["norm_amount"] in allowed for t in toks):
+            return phrase
+        # Preserve grammatical flow based on leading preposition
+        low = phrase.strip().lower()
+        if low.startswith(("starting at", "starts at", "from ", "at ", "for ", "under ", "below ")):
+            return "with transparent pricing"
+        return "transparent pricing"
+
+    cleaned = _PRICE_PHRASE_RE.sub(_replace_phrase, s)
+    # Clean minor doubled connectors created by replacement
+    cleaned = re.sub(r"\b(?:with\s+)+with\b", "with", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\b(?:for|at)\s+with\s+transparent\s+pricing\b", "with transparent pricing", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\btransparent\s+pricing\s+(?:and|or|-)\s+transparent\s+pricing\b", "transparent pricing", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned
+
+
 def build_comparison_copy_block(scan_data: dict) -> dict:
     """
     Normalizes or deterministically builds a ready-to-copy "Why We Beat Them"

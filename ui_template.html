@@ -2097,9 +2097,10 @@ function escapeHtml(str) {
 
 function renderCompetitorRow(c, checkDate, isLocked) {
   var vStatus = String(c.verification_status || "unverified").toLowerCase();
-  var isObserved = vStatus.indexOf("observed") !== -1 && vStatus.indexOf("unverified") === -1;
-  var badgeClass = isObserved ? "badge-observed" : "badge-unverified";
-  var badgeLabel = isObserved ? "✓ OBSERVED PRICE" : "⚠ UNVERIFIED (INFERRED)";
+  var isQuoteOnly = vStatus.indexOf("quote-only") !== -1;
+  var isObserved = !isQuoteOnly && vStatus.indexOf("observed") !== -1 && vStatus.indexOf("unverified") === -1;
+  var badgeClass = isObserved ? "badge-observed" : (isQuoteOnly ? "badge-observed" : "badge-unverified");
+  var badgeLabel = isObserved ? "✓ OBSERVED PRICE" : (isQuoteOnly ? "✓ QUOTE-ONLY (VERIFIED ON PAGE)" : "⚠ UNVERIFIED");
 
   var srcBlock = "";
   if (!isLocked) {
@@ -2305,9 +2306,12 @@ function renderDashboard(d) {
 
   // 3. Pricing Gap & Strategy: 1 verified pricing/positioning gap in full; rest locked when not unlocked
   var pStatus = String(p.pricing_verification_status || "unverified").toLowerCase();
-  var pBadge = (pStatus.indexOf("observed") !== -1 && pStatus.indexOf("unverified") === -1)
-    ? '<span class="badge-observed mono">✓ OBSERVED</span>'
-    : '<span class="badge-unverified mono">⚠ UNVERIFIED (INFERRED)</span>';
+  var pIsQuoteOnly = pStatus.indexOf("quote-only") !== -1;
+  var pBadge = pIsQuoteOnly
+    ? '<span class="badge-observed mono">✓ QUOTE-ONLY (VERIFIED ON PAGE)</span>'
+    : ((pStatus.indexOf("observed") !== -1 && pStatus.indexOf("unverified") === -1)
+      ? '<span class="badge-observed mono">✓ OBSERVED</span>'
+      : '<span class="badge-unverified mono">⚠ UNVERIFIED</span>');
   var pUrl = String(p.pricing_source || "").indexOf("http") === 0 ? p.pricing_source : ("https://" + (d.domain || "example.com") + "/pricing");
 
   var playsHtml = plays.map(function(pl) {

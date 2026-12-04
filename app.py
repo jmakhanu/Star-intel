@@ -21,6 +21,11 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from star_intel_growth import (
     init_db,
     fetch_web_signal,
+    fetch_live_pricing_text,
+    verify_pricing_against_scraped_text,
+    extract_dollar_tokens,
+    strip_unverified_dollar_claims,
+    is_usable_pricing_page,
     verify_domain_and_emails,
     call_llm,
     build_comparison_copy_block,
@@ -788,11 +793,65 @@ def verify_license_key(license_key: str, email: str = "", activate: bool = False
 
 def _is_observed_status(status: str) -> bool:
     s = str(status or "").lower()
-    return "observed" in s and "unverified" not in s and "inferred" not in s
+    return "observed" in s and "unverified" not in s and "inferred" not in s and "quote-only" not in s
 
 
-def enforce_provenance_labels(data: dict, clean_url: str, check_date: str) -> dict:
-    """Guarantees strict provenance separation across target pricing & all competitors."""
+def _is_quote_only_status(status: str) -> bool:
+    return "quote-only" in str(status or "").lower()
+
+
+def _collect_verified_price_amounts(data: dict) -> set[str]:
+    """Returns normalized numeric amounts ONLY from observed (verbatim-verified) pricing rows."""
+    allowed: set[str] = set()
+    p_strat = data.get("pricing_and_packaging_strategy")
+    if isinstance(p_strat, dict) and _is_observed_status(p_strat.get("pricing_verification_status")):
+        for tok in extract_dollar_tokens(str(p_strat.get("current_or_inferred_model") or "")):
+            allowed.add(tok["norm_amount"])
+    for c in data.get("competitor_matrix") or []:
+        if isinstance(c, dict) and _is_observed_status(c.get("verification_status")):
+            for tok in extract_dollar_tokens(str(c.get("pricing_model_and_cost") or "")):
+                allowed.add(tok["norm_amount"])
+    return allowed
+
+
+def _sanitize_comparison_copy_prices(copy_block: dict, allowed_amounts: set[str]) -> dict:
+    if not isinstance(copy_block, dict):
+        return copy_block
+    for key in ("hero_headline", "hero_subheadline"):
+        if copy_block.get(key):
+            copy_block[key] = strip_unverified_dollar_claims(copy_block[key], allowed_amounts)
+    for adv in copy_block.get("advantages") or []:
+        if isinstance(adv, dict):
+            if adv.get("title"):
+                adv["title"] = strip_unverified_dollar_claims(adv["title"], allowed_amounts)
+            if adv.get("detail"):
+                adv["detail"] = strip_unverified_dollar_claims(adv["detail"], allowed_amounts)
+    for obj in copy_block.get("objection_handlers") or []:
+        if isinstance(obj, dict):
+            if obj.get("objection"):
+                obj["objection"] = strip_unverified_dollar_claims(obj["objection"], allowed_amounts)
+            if obj.get("response"):
+                obj["response"] = strip_unverified_dollar_claims(obj["response"], allowed_amounts)
+    return copy_block
+
+
+def enforce_provenance_labels(
+    data: dict,
+    clean_url: str,
+    check_date: str,
+    target_pricing_text: str | None = None,
+    target_pricing_fetched: bool = False,
+    competitor_pricing_texts: dict | None = None,
+) -> dict:
+    """
+    Strict Anti-Hallucination Provenance Gate:
+    - Verifies target & every competitor's claimed pricing verbatim against live scraped page text.
+    - NEVER marks pricing as 'observed' unless the exact dollar figure or billing unit appears
+      verbatim on the fetched page.
+    - Labels quote-only pages as 'quote-only (verified on page)' and blocked/JS/mismatched pages
+      as 'unverified', stripping hallucinated dollar figures.
+    - Scrubs fabricated/conflicting target prices from wedges, benchmark copy, and outreach drafts.
+    """
     p_strat = data.get("pricing_and_packaging_strategy")
     if not isinstance(p_strat, dict):
         p_strat = {}
@@ -801,26 +860,30 @@ def enforce_provenance_labels(data: dict, clean_url: str, check_date: str) -> di
     raw_psrc = str(p_strat.get("pricing_source", "")).strip()
     if not raw_psrc.startswith("http"):
         p_strat["pricing_source"] = f"https://{clean_url}/pricing"
+    else:
+        p_strat["pricing_source"] = raw_psrc.split(" ")[0].strip()
 
-    p_obs = _is_observed_status(p_strat.get("pricing_verification_status"))
     p_model = str(p_strat.get("current_or_inferred_model") or "").strip()
-    if not p_obs and p_model and "[unverified" not in p_model.lower():
-        p_strat["current_or_inferred_model"] = f"[Unverified / Inferred] {p_model}"
-    p_strat["pricing_verification_status"] = "observed" if p_obs else "unverified (inferred)"
+    t_ver = verify_pricing_against_scraped_text(
+        p_model,
+        target_pricing_text or "",
+        page_fetched=bool(target_pricing_fetched),
+    )
+    p_strat["pricing_verification_status"] = t_ver["status"]
+    p_strat["current_or_inferred_model"] = t_ver["pricing_text"]
+
+    target_observed = _is_observed_status(t_ver["status"])
+    allowed_amounts: set[str] = set()
+    if target_observed:
+        for tok in extract_dollar_tokens(t_ver["pricing_text"]):
+            allowed_amounts.add(tok["norm_amount"])
+
+    comp_texts = competitor_pricing_texts if isinstance(competitor_pricing_texts, dict) else {}
 
     for c in data.get("competitor_matrix", []):
         if not isinstance(c, dict):
             continue
         c["check_date"] = c.get("check_date") or check_date
-        if not c.get("verification_status"):
-            c["verification_status"] = (
-                "observed" if "$" in str(c.get("pricing_model_and_cost", "")) else "unverified"
-            )
-        c_obs = _is_observed_status(c.get("verification_status"))
-        c["verification_status"] = "observed" if c_obs else "unverified"
-        c_price = str(c.get("pricing_model_and_cost") or "").strip()
-        if not c_obs and c_price and "[unverified" not in c_price.lower():
-            c["pricing_model_and_cost"] = f"[Unverified / Inferred] {c_price}"
 
         dom = (
             str(c.get("competitor_domain", "competitor.com"))
@@ -831,9 +894,72 @@ def enforce_provenance_labels(data: dict, clean_url: str, check_date: str) -> di
         )
         raw_src = str(c.get("pricing_source", "")).strip()
         if not raw_src.startswith("http"):
-            c["pricing_source"] = f"https://{dom}/pricing"
+            src_url = f"https://{dom}/pricing"
         else:
-            c["pricing_source"] = raw_src.split(" ")[0].strip()
+            src_url = raw_src.split(" ")[0].strip()
+        c["pricing_source"] = src_url
+
+        scraped_entry = comp_texts.get(src_url) or comp_texts.get(dom)
+        if isinstance(scraped_entry, tuple):
+            c_text, c_fetched = scraped_entry[0], bool(scraped_entry[1])
+        elif isinstance(scraped_entry, str):
+            c_text, c_fetched = scraped_entry, is_usable_pricing_page(scraped_entry)
+        else:
+            c_text, c_fetched = "", False
+
+        c_claim = str(c.get("pricing_model_and_cost") or "").strip()
+        c_ver = verify_pricing_against_scraped_text(
+            c_claim,
+            c_text,
+            page_fetched=c_fetched,
+        )
+        c["verification_status"] = c_ver["status"]
+        c["pricing_model_and_cost"] = c_ver["pricing_text"]
+
+        comp_allowed = set(allowed_amounts)
+        if _is_observed_status(c_ver["status"]):
+            for tok in extract_dollar_tokens(c_ver["pricing_text"]):
+                allowed_amounts.add(tok["norm_amount"])
+                comp_allowed.add(tok["norm_amount"])
+
+        # Never allow fabricated/conflicting dollar amounts in competitor gaps or sales wedges
+        if c.get("sales_displacement_wedge"):
+            c["sales_displacement_wedge"] = strip_unverified_dollar_claims(
+                str(c["sales_displacement_wedge"]), comp_allowed
+            )
+        if c.get("exploitable_product_gap"):
+            c["exploitable_product_gap"] = strip_unverified_dollar_claims(
+                str(c["exploitable_product_gap"]), comp_allowed
+            )
+
+    # Sanitize strategy wedges & market benchmark so no fabricated target prices survive
+    if p_strat.get("recommended_pricing_wedge"):
+        p_strat["recommended_pricing_wedge"] = strip_unverified_dollar_claims(
+            str(p_strat["recommended_pricing_wedge"]), allowed_amounts
+        )
+    if p_strat.get("market_pricing_benchmark"):
+        bench = strip_unverified_dollar_claims(
+            str(p_strat["market_pricing_benchmark"]), allowed_amounts
+        )
+        if not allowed_amounts and "[unverified" not in bench.lower():
+            bench = f"[Unverified / Quote-Only Market] {bench}"
+        p_strat["market_pricing_benchmark"] = bench
+
+    # Sanitize customer prospect emails & CSO verdict against fabricated target prices
+    for p in data.get("customer_prospects") or []:
+        if not isinstance(p, dict):
+            continue
+        for fld in ("buying_trigger", "email_subject", "email_body"):
+            if p.get(fld):
+                p[fld] = strip_unverified_dollar_claims(str(p[fld]), allowed_amounts)
+
+    if data.get("red_team_cso_verdict"):
+        data["red_team_cso_verdict"] = strip_unverified_dollar_claims(
+            str(data["red_team_cso_verdict"]), allowed_amounts
+        )
+
+    if isinstance(data.get("comparison_copy"), dict) and not data["comparison_copy"].get("locked"):
+        _sanitize_comparison_copy_prices(data["comparison_copy"], allowed_amounts)
 
     return data
 
@@ -1041,6 +1167,7 @@ def format_unlocked_payload(full_data: dict, scan_id: str, plan: str) -> dict:
         target_domain=str(out.get("domain") or ""),
         product_summary=str(out.get("core_product_summary") or ""),
         competitors=out.get("competitor_matrix") or [],
+        allowed_price_amounts=_collect_verified_price_amounts(out),
     )
     for sl in out.get("switch_leads") or []:
         if isinstance(sl, dict):
@@ -1333,6 +1460,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 db_file=get_db_file(),
                 max_leads=max_leads,
                 use_cache=False,
+                allowed_price_amounts=_collect_verified_price_amounts(saved),
             )
             saved["switch_leads"] = sw_res["leads"]
             saved["switch_leads_meta"] = {
@@ -1485,6 +1613,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 target_domain=str(saved.get("domain") or ""),
                 product_summary=str(saved.get("core_product_summary") or ""),
                 competitors=saved.get("competitor_matrix") or [],
+                allowed_price_amounts=_collect_verified_price_amounts(saved),
             )
 
             buf = io.StringIO()
@@ -2297,7 +2426,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             self.wfile.write(admin_html.encode("utf-8"))
             return
 
-        if parsed.path == "/api/analyze":
+        if route_path == "/api/analyze":
             raw_url = qs.get("url", [""])[0].strip()
             custom_desc = qs.get("desc", [""])[0].strip()
             custom_icp = qs.get("icp", [""])[0].strip()
@@ -2357,6 +2486,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                             db_file=get_db_file(),
                             max_leads=target_max_leads,
                             use_cache=(target_max_leads <= 15),
+                            allowed_price_amounts=_collect_verified_price_amounts(cached),
                         )
                         cached["switch_leads"] = sw_res["leads"]
                         cached["switch_leads_meta"] = {
@@ -2372,6 +2502,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                         target_domain=clean_url,
                         product_summary=str(cached.get("core_product_summary") or custom_desc),
                         competitors=cached.get("competitor_matrix") or [],
+                        allowed_price_amounts=_collect_verified_price_amounts(cached),
                     )
                     if not isinstance(cached.get("comparison_copy"), dict) or cached["comparison_copy"].get("locked"):
                         cached["comparison_copy"] = build_comparison_copy_block(cached)
@@ -2414,10 +2545,12 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                         market_search = f_mkt.result()
                         contact_info = f_dns.result() if f_dns else {"dns_live": False, "emails": []}
                         mode_used = "STEALTH / CUSTOM BRIEFING MODE"
+                        target_pricing_text = ""
+                        target_pricing_fetched = False
                         pricing_page_fetched = False
                     else:
                         f_home = ex.submit(fetch_web_signal, clean_url)
-                        f_direct_price = ex.submit(fetch_web_signal, f"{clean_url}/pricing")
+                        f_direct_price = ex.submit(fetch_live_pricing_text, f"https://{clean_url}/pricing")
                         f_price = ex.submit(fetch_web_signal, f"{clean_url} pricing tiers cost plans")
                         f_mkt = ex.submit(
                             fetch_web_signal,
@@ -2426,35 +2559,46 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                         f_dns = ex.submit(verify_domain_and_emails, clean_url) if "." in clean_url else None
 
                         startup_home = f_home.result()
-                        direct_pricing_raw = f_direct_price.result()
+                        direct_pricing_raw, direct_pricing_ok = f_direct_price.result()
                         startup_pricing = (direct_pricing_raw[:1600] + "\n" + f_price.result()[:1600]).strip()
                         market_search = f_mkt.result()
                         contact_info = f_dns.result() if f_dns else {"dns_live": False, "emails": []}
                         mode_used = "PARALLEL LIVE RECON"
-                        pricing_page_fetched = any(
-                            tok in startup_pricing.lower()
-                            for tok in ["$", "€", "£", "/mo", "/month", "free tier", "enterprise"]
-                        )
+                        # Strictly verify target pricing ONLY against live target-owned pages
+                        target_owned_chunks = []
+                        if direct_pricing_ok and direct_pricing_raw:
+                            target_owned_chunks.append(direct_pricing_raw)
+                        if is_usable_pricing_page(startup_home):
+                            target_owned_chunks.append(startup_home)
+                        target_pricing_text = "\n\n".join(target_owned_chunks)
+                        target_pricing_fetched = bool(target_owned_chunks)
+                        pricing_page_fetched = bool(extract_dollar_tokens(target_pricing_text))
 
                 sys_p = f"""You are Star Intel's Autonomous Competitive Intelligence & Customer Hunter Engine.
 Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSON with these exact keys:
+STRICT ANTI-HALLUCINATION PRICING RULES (NON-NEGOTIABLE):
+- NEVER invent, guess, or fabricate dollar amounts for '{clean_url}' or any competitor.
+- NEVER mark pricing as "observed" unless the exact dollar figure or billing unit appears verbatim in the fetched page context.
+- If '{clean_url}' does not publish explicit dollar pricing on its own site (PRICING_SIGNAL_DETECTED is False), set current_or_inferred_model to "Quote-only / Contact Sales" or "Undisclosed" with ZERO dollar figures, and frame ALL sales wedges, recommended_pricing_wedge, comparison_copy, and prospect emails strictly around product/workflow gaps and transparent pricing positioning WITHOUT inventing specific dollar amounts (never invent "$79/mo", "$149/mo", "$499/mo", "$1,500/mo", etc.).
+- If a competitor's pricing is gated, quote-only, or not explicitly visible, set verification_status to "quote-only (verified on page)" or "unverified" and do NOT guess dollar numbers.
+
 1. "startup_name": Clean name of {clean_url}
 2. "core_product_summary": 1-sentence summary of what they build and who their ideal B2B customer is.
 3. "pricing_and_packaging_strategy": object with keys:
-   - "current_or_inferred_model": Pricing tiers if directly observed in context, or clearly labeled "[Unverified / Inferred] ..." if not fetched.
-   - "pricing_verification_status": MUST be "observed" if explicit price numbers appear in the scraped signal, or "unverified (inferred)" if the pricing page could not be fetched or hides pricing.
-   - "pricing_source": MUST always be the exact attempted or source URL starting with https:// (e.g. "https://{clean_url}/pricing").
-   - "market_pricing_benchmark": Market average price in this category.
-   - "recommended_pricing_wedge": Concrete pricing wedge to win deals.
+   - "current_or_inferred_model": Exact verbatim pricing tiers ONLY if explicitly observed on {clean_url}'s own pages; otherwise "Quote-only / Contact Sales" or "Undisclosed (no public pricing observed)". NEVER invent dollar figures.
+   - "pricing_verification_status": "observed" ONLY if exact dollar figures appear verbatim on {clean_url}; otherwise "quote-only (verified on page)" or "unverified".
+   - "pricing_source": Exact URL starting with https:// (e.g. "https://{clean_url}/pricing").
+   - "market_pricing_benchmark": Category pricing structure (quote-only enterprise vs. self-serve tiers; do not invent unverified numbers).
+   - "recommended_pricing_wedge": Concrete packaging/positioning wedge grounded in workflow friction & transparent pricing (NO fabricated target dollar figures if target pricing is not public).
 4. "competitor_matrix": list of 4 real competitors with keys:
    - "competitor_name"
    - "competitor_domain"
-   - "pricing_model_and_cost": Price tiers (if unknown/gated, prefix with "[Unverified / Inferred] ")
-   - "verification_status": MUST be "observed" if public pricing is explicitly known/verified, or "unverified" if pricing is gated, contact-sales, or inferred.
-   - "pricing_source": MUST be the exact source or attempted pricing-page URL starting with https:// (e.g. "https://competitor.com/pricing"). Never output only text without a URL.
+   - "pricing_model_and_cost": Exact public price tiers ONLY if known verbatim from their pricing page; otherwise "Quote-only / Contact Sales" or "[Unverified] Pricing not publicly listed" (NEVER invent ranges like "$99/mo - $399/mo").
+   - "verification_status": "observed" ONLY if exact public dollar tiers are verified verbatim; otherwise "quote-only (verified on page)" or "unverified".
+   - "pricing_source": Exact pricing-page URL starting with https:// (e.g. "https://competitor.com/pricing").
    - "core_product_strength"
    - "exploitable_product_gap"
-   - "sales_displacement_wedge"
+   - "sales_displacement_wedge": 1-sentence pitch anchored to workflow/product gaps (NEVER invent conflicting dollar prices for {clean_url}).
 5. "customer_prospects": list of 4 real target companies that should BUY {clean_url}'s product right now, each with keys:
    - "customer_company": Real company name
    - "customer_domain": Real domain (e.g. "vercel.com")
@@ -2462,10 +2606,10 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
    - "target_email": Best contact route or role address (e.g. "founders@domain.com" or "partnerships@domain.com")
    - "buying_trigger": Concrete reason they need {clean_url} right now
    - "email_subject": Specific 5-word subject line (NO generic fluff)
-   - "email_body": Under 95 words, written FROM {clean_url} TO this customer. NEVER say 'I hope this email finds you well' and NEVER use bullet-point feature dumps. Use a 3-paragraph First-Customer structure anchored to the buying_trigger.
+   - "email_body": Under 95 words, written FROM {clean_url} TO this customer. NEVER say 'I hope this email finds you well', NEVER use bullet-point feature dumps, and NEVER invent unverified prices for {clean_url}. Use a 3-paragraph First-Customer structure anchored to the buying_trigger.
 6. "growth_playbooks": list of 3 objects with keys "growth_channel", "tactical_action", "expected_roi".
 7. "red_team_cso_verdict": Brutally honest critique of the #1 threat to {clean_url}.
-8. "comparison_copy": ready-to-paste "Why We Beat Them" web/pitch block grounded strictly in observed competitor gaps (NEVER invent unverified percentages, ROI numbers, or metrics):
+8. "comparison_copy": ready-to-paste "Why We Beat Them" web/pitch block grounded strictly in observed competitor gaps (NEVER invent unverified percentages, ROI numbers, or dollar prices):
    - "hero_headline": punchy comparison headline
    - "hero_subheadline": 1-sentence value subheadline anchored to rival friction
    - "advantages": list of 3 objects with keys "title", "detail", "grounded_competitor"
@@ -2488,8 +2632,48 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
                 if not isinstance(data.get("growth_playbooks"), list):
                     data["growth_playbooks"] = []
 
-                enforce_provenance_labels(data, clean_url, check_date)
-                data["comparison_copy"] = build_comparison_copy_block(data)
+                # Live-fetch every competitor's pricing_source in parallel for strict verbatim provenance verification
+                comp_pricing_urls = []
+                for c in data.get("competitor_matrix")[:4]:
+                    if not isinstance(c, dict):
+                        continue
+                    dom = (
+                        str(c.get("competitor_domain", ""))
+                        .replace("https://", "")
+                        .replace("http://", "")
+                        .split("/")[0]
+                        .strip()
+                    )
+                    raw_src = str(c.get("pricing_source", "")).strip()
+                    src_url = raw_src.split(" ")[0].strip() if raw_src.startswith("http") else (f"https://{dom}/pricing" if dom else "")
+                    if src_url:
+                        comp_pricing_urls.append(src_url)
+
+                competitor_pricing_texts = {}
+                if comp_pricing_urls:
+                    with ThreadPoolExecutor(max_workers=4) as pex:
+                        fut_map = {
+                            pex.submit(fetch_live_pricing_text, u, 8.0): u
+                            for u in set(comp_pricing_urls)
+                        }
+                        for fut, u in fut_map.items():
+                            try:
+                                competitor_pricing_texts[u] = fut.result()
+                            except Exception:
+                                competitor_pricing_texts[u] = ("", False)
+
+                enforce_provenance_labels(
+                    data,
+                    clean_url,
+                    check_date,
+                    target_pricing_text=target_pricing_text,
+                    target_pricing_fetched=target_pricing_fetched,
+                    competitor_pricing_texts=competitor_pricing_texts,
+                )
+                allowed_price_amounts = _collect_verified_price_amounts(data)
+                data["comparison_copy"] = _sanitize_comparison_copy_prices(
+                    build_comparison_copy_block(data), allowed_price_amounts
+                )
 
                 prospects = data.get("customer_prospects")
                 if not isinstance(prospects, list):
@@ -2520,6 +2704,7 @@ Analyze '{clean_url}' ({custom_desc or 'live domain'}) and return ONLY valid JSO
                     db_file=get_db_file(),
                     max_leads=target_max_leads,
                     use_cache=(not bool(qs.get("nocache"))) and (target_max_leads <= 15),
+                    allowed_price_amounts=allowed_price_amounts,
                 )
 
                 log_scan_event(
