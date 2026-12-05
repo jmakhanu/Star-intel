@@ -205,7 +205,7 @@ def _clean_sentence(text: str) -> str:
 
 _PRICE_TOKEN_RE = re.compile(
     r"(?:"
-    r"([$€£])\s*(\d[\d,]*(?:\.\d{1,2})?)\s*([kKmM])?(?![\d%])"
+    r"([$€£])\s*(\d[\d,]*(?:\.\d{1,2})?)(?:\s*([kKmMbB])\b)?(?![\d%])"
     r"|"
     r"\b(\d[\d,]*(?:\.\d{1,2})?)\s*(USD|EUR|GBP)\b"
     r")",
@@ -214,9 +214,9 @@ _PRICE_TOKEN_RE = re.compile(
 
 _PRICE_PHRASE_RE = re.compile(
     r"(?:\b(?:starting\s+at|starts?\s+at|from|at|for|only|just|around|about|up\s+to|under|below)\s+)?"
-    r"(?:[$€£]\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmM])?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:USD|EUR|GBP)\b)"
-    r"(?:\s*(?:-|–|—|to)\s*(?:[$€£]\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmM])?|\d[\d,]*(?:\.\d{1,2})?\s*(?:USD|EUR|GBP)))?"
-    r"(?:\s*(?:/|\bper\s+)(?:mo(?:nth)?|yr|year|annum|seat|user|member|agent|workspace|credit|audit|org)(?:\s*/\s*(?:mo(?:nth)?|yr|year))?)*",
+    r"(?:[$€£]\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmMbB]\b)?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:USD|EUR|GBP)\b)"
+    r"(?:\s*(?:-|–|—|to)\s*(?:[$€£]\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmMbB]\b)?|\d[\d,]*(?:\.\d{1,2})?\s*(?:USD|EUR|GBP)\b))?"
+    r"(?:\s*(?:/|\bper\s+)(?:mo(?:nth)?|yr|year|annum|seat|user|member|agent|workspace|credit|audit|org)s?\b(?:\s*/\s*(?:mo(?:nth)?|yr|year)\b)?)*",
     re.IGNORECASE,
 )
 
@@ -264,9 +264,9 @@ _BILLING_UNIT_PHRASES = [
 ]
 
 _PUBLIC_PRICE_CONTEXT_RE = re.compile(
-    r"(?:[$€£]\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmM])?(?:\s*(?:/|\bper\s+)(?:mo|month|yr|year|seat|user|member|agent|credit|workspace))|"
+    r"(?:[$€£]\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmMbB]\b)?(?:\s*(?:/|\bper\s+)(?:mo|month|yr|year|seat|user|member|agent|credit|workspace)s?\b)|"
     r"(?:month|monthly|year|yearly|annual|annually|billed|plan|tier|starter|pro|team|business|growth|scale).{0,60}[$€£]\s*\d[\d,]*|"
-    r"[$€£]\s*\d[\d,]*.{0,60}(?:month|monthly|year|yearly|annual|annually|billed|per\s+seat|per\s+user|/mo|/yr))",
+    r"[$€£]\s*\d[\d,]*.{0,60}(?:month|monthly|year|yearly|annual|annually|billed|per\s+seat|per\s+user|/mo\b|/yr\b))",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -282,6 +282,8 @@ def _normalize_numeric_amount(num_str: str, suffix: str = "") -> str:
         val *= 1000.0
     elif suf == "m":
         val *= 1_000_000.0
+    elif suf == "b":
+        val *= 1_000_000_000.0
     if abs(val - round(val)) < 1e-9:
         return str(int(round(val)))
     return f"{val:.2f}".rstrip("0").rstrip(".")

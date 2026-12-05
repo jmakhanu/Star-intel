@@ -100,9 +100,10 @@ _VERTICAL_CATEGORY_PACKS = [
         [
             ("\"ServiceTitan\" alternative", "Alternative Search"),
             ("\"ServiceTitan\" pricing", "Pricing Pain"),
-            ("\"performance pay\" technicians", "Alternative Search"),
-            ("\"commission\" software", "Alternative Search"),
+            ("\"Housecall Pro\" pricing", "Pricing Pain"),
             ("\"Housecall Pro\" alternative", "Alternative Search"),
+            ("\"performance pay\" HVAC", "Alternative Search"),
+            ("\"technician commission\" software", "Alternative Search"),
         ],
     ),
     (

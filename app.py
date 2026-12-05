@@ -345,9 +345,21 @@ def ensure_telemetry_tables(db_file: str | None = None):
             created_at TEXT NOT NULL
         )"""
     )
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS dfy_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            package TEXT NOT NULL,
+            domain TEXT NOT NULL,
+            email TEXT NOT NULL,
+            notes TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'new'
+        )"""
+    )
     try:
         c.execute("CREATE INDEX IF NOT EXISTS idx_funnel_events_event ON funnel_events(event_name);")
         c.execute("CREATE INDEX IF NOT EXISTS idx_funnel_events_created ON funnel_events(created_at);")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_dfy_requests_created ON dfy_requests(created_at);")
     except Exception:
         pass
     conn.commit()
@@ -612,6 +624,139 @@ def build_proof_teaser_text(scan_data: dict) -> str:
         lines.append("1. No live public switch-intent threads captured yet (run Refresh 30 Leads in /admin).")
 
     return "\n".join(lines)
+
+
+def create_dfy_request(
+    package: str,
+    domain: str,
+    email: str,
+    notes: str = "",
+    status: str = "new",
+    db_file: str | None = None,
+) -> dict:
+    """Persists an incoming DFY Pack / Monthly Retainer request into SQLite `dfy_requests`."""
+    ensure_telemetry_tables(db_file)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    clean_pkg = str(package or "").strip()
+    if "750" in clean_pkg or "retainer" in clean_pkg.lower():
+        clean_pkg = "$750/mo Retainer"
+    elif not clean_pkg or "400" in clean_pkg or "dfy" in clean_pkg.lower():
+        clean_pkg = "$400 DFY Pack (48h)"
+    else:
+        clean_pkg = clean_pkg[:120]
+
+    clean_dom = (
+        str(domain or "")
+        .strip()
+        .replace("https://", "")
+        .replace("http://", "")
+        .split("/")[0]
+        .split("?")[0]
+        .split("#")[0]
+        .strip()[:255]
+    )
+    clean_email = str(email or "").strip().lower()[:254]
+    clean_notes = str(notes or "").strip()[:2000]
+    clean_status = str(status or "new").strip()[:40] or "new"
+
+    conn = _connect_db(db_file)
+    cur = conn.execute(
+        """INSERT INTO dfy_requests (created_at, package, domain, email, notes, status)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (now, clean_pkg, clean_dom, clean_email, clean_notes, clean_status),
+    )
+    req_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return {
+        "id": req_id,
+        "created_at": now,
+        "package": clean_pkg,
+        "domain": clean_dom,
+        "email": clean_email,
+        "notes": clean_notes,
+        "status": clean_status,
+    }
+
+
+_UNREACHABLE_HOME_PATTERNS = (
+    "err_name_not_resolved",
+    "enotfound",
+    "dns_probe_finished_nxdomain",
+    "getaddrinfo",
+    "failed to resolve",
+    "name or service not known",
+    "connection refused",
+    "econnrefused",
+    "unable to connect",
+    "could not resolve host",
+    "no such host",
+    "domain does not exist",
+    "this site can't be reached",
+    "server ip address could not be found",
+    "nxdomain",
+    "err_connection_refused",
+    "err_connection_timed_out",
+    "eai_again",
+)
+
+
+def _has_usable_homepage_content(page_text: str) -> bool:
+    """Returns True only when fetched homepage text contains real site content (not empty/DNS/fetch errors)."""
+    raw = str(page_text or "").strip()
+    if len(raw) < 60:
+        return False
+    if raw.startswith("Context for "):
+        return False
+    low = raw.lower()
+    if any(pat in low for pat in _UNREACHABLE_HOME_PATTERNS):
+        return False
+    # Strip Jina reader wrapper metadata lines to ensure actual body content exists
+    body_lines = [
+        ln.strip()
+        for ln in raw.splitlines()
+        if ln.strip()
+        and not ln.strip().lower().startswith(
+            ("title:", "url source:", "published time:", "warning:", "markdown content:")
+        )
+    ]
+    body_text = " ".join(body_lines).strip()
+    if len(body_text) < 40:
+        return False
+    if len(body_text) < 250 and (
+        "warning: target url returned error" in low
+        or "502 bad gateway" in low
+        or "503 service unavailable" in low
+    ):
+        return False
+    return True
+
+
+def _probe_direct_http_homepage(domain: str, timeout: float = 6.0) -> tuple[str, bool]:
+    """Direct HTTP fallback check for a target domain homepage when Jina reader returned empty/error."""
+    clean = str(domain or "").strip()
+    if not clean or "." not in clean:
+        return "", False
+    target = clean if clean.startswith(("http://", "https://")) else f"https://{clean}"
+    try:
+        req = urllib.request.Request(
+            target,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                ),
+                "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw_html = resp.read().decode("utf-8", errors="ignore")[:120_000]
+        cleaned = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", raw_html, flags=re.I | re.S)
+        cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()[:8500]
+        return cleaned, _has_usable_homepage_content(cleaned)
+    except Exception:
+        return "", False
 
 
 def create_license_key(
@@ -1349,6 +1494,56 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             self.send_json({"ok": True, "event": event_name}, 200)
             return
 
+        if route_path == "/api/request-pack":
+            body = self._read_json_body()
+            email = str(body.get("email") or "").strip().lower()
+            domain = str(body.get("domain") or "").strip()
+            package = str(body.get("package") or "$400 DFY Pack (48h)").strip()
+            notes = str(body.get("notes") or "").strip()
+            scan_id = str(body.get("scan_id") or "").strip()
+            ip_addr = self.headers.get("X-Forwarded-For", self.client_address[0])
+
+            if not email or "@" not in email or "." not in email.split("@", 1)[-1]:
+                self.send_json({"ok": False, "error": "Please enter a valid work email address."}, 400)
+                return
+            if not domain:
+                self.send_json({"ok": False, "error": "Please enter your company domain."}, 400)
+                return
+
+            rec = create_dfy_request(
+                package=package,
+                domain=domain,
+                email=email,
+                notes=notes,
+            )
+            ref_raw = str(body.get("referrer") or body.get("referrer_host") or qs.get("referrer", [""])[0])
+            ref_host = extract_referrer_host(self.headers, ref_raw)
+            log_funnel_event(
+                event_name="dfy_request_submitted",
+                scan_id=scan_id,
+                domain=rec["domain"],
+                referrer_host=ref_host,
+            )
+            log_scan_event(rec["domain"], rec["email"], f"DFY_REQUEST:{rec['package']}", ip_addr)
+            self.send_json(
+                {
+                    "ok": True,
+                    "id": rec["id"],
+                    "created_at": rec["created_at"],
+                    "package": rec["package"],
+                    "domain": rec["domain"],
+                    "email": rec["email"],
+                    "status": rec["status"],
+                    "contact_email": get_contact_email(),
+                    "message": (
+                        "Request received — we'll reply within 12 hours with your "
+                        "invoice/payment link and 48h delivery timeline"
+                    ),
+                },
+                200,
+            )
+            return
+
         if route_path == "/api/unlock":
             body = self._read_json_body()
             self._handle_unlock(qs=qs, body=body)
@@ -1854,6 +2049,12 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             ensure_telemetry_tables()
             conn = _connect_db()
             c = conn.cursor()
+            dfy_requests_rows = c.execute(
+                """SELECT id, created_at, package, domain, email, notes, status
+                   FROM dfy_requests
+                   ORDER BY id DESC LIMIT 100"""
+            ).fetchall()
+            total_dfy_requests = c.execute("SELECT COUNT(*) FROM dfy_requests").fetchone()[0]
             users = c.execute(
                 "SELECT email, startup_domain, plan, created_at, last_active FROM founder_users ORDER BY id DESC LIMIT 100"
             ).fetchall()
@@ -2036,6 +2237,48 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                     "</div></div>"
                 )
 
+            dfy_rows_list = []
+            for dr in dfy_requests_rows:
+                dr_id, dr_created, dr_pkg, dr_dom, dr_email, dr_notes, dr_status = dr
+                dr_su = urllib.parse.quote(f"Re: Star Intel {dr_pkg} — {dr_dom}")
+                dr_body = urllib.parse.quote(
+                    f"Hi,\n\nThanks for requesting the {dr_pkg} for {dr_dom}!\n\n"
+                    "Here is your payment link and 48h delivery kickoff timeline:\n\n"
+                    "Best,\nIdriss"
+                )
+                dr_gmail = (
+                    f"https://mail.google.com/mail/?view=cm&fs=1"
+                    f"&to={urllib.parse.quote(str(dr_email))}"
+                    f"&su={dr_su}&body={dr_body}"
+                )
+                pkg_style = (
+                    "background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;"
+                    if "750" in str(dr_pkg)
+                    else "background:#111827;color:#FFFFFF;border:1px solid #111827;"
+                )
+                st_style = (
+                    "background:#FFFBEB;color:#B45309;border:1px solid #FDE68A;"
+                    if str(dr_status).lower() == "new"
+                    else "background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;"
+                )
+                dfy_rows_list.append(
+                    f"<tr>"
+                    f"<td><strong>#{int(dr_id)}</strong><div style='font-size:11px;color:#6B7280;'>{html.escape(str(dr_created))}</div></td>"
+                    f"<td><span style='display:inline-block;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:700;{pkg_style}'>{html.escape(str(dr_pkg))}</span></td>"
+                    f"<td><strong>{html.escape(str(dr_dom))}</strong></td>"
+                    f"<td><code>{html.escape(str(dr_email))}</code></td>"
+                    f"<td style='max-width:260px;font-size:12.5px;color:#374151;white-space:pre-wrap;word-break:break-word;'>{html.escape(str(dr_notes or '—'))}</td>"
+                    f"<td><span style='display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;text-transform:uppercase;{st_style}'>{html.escape(str(dr_status))}</span></td>"
+                    f"<td style='white-space:nowrap;'>"
+                    f"<button type='button' class='copy-btn-sm' data-copy='{html.escape(str(dr_email), quote=True)}' onclick='copyDirectAttr(this)'>📋 Copy Email</button> "
+                    f"<a target='_blank' rel='noopener' href='{html.escape(dr_gmail, quote=True)}' style='color:#059669;font-weight:700;font-size:12px;'>✉️ Reply ↗</a>"
+                    f"</td></tr>"
+                )
+            dfy_request_rows = (
+                "".join(dfy_rows_list)
+                or "<tr><td colspan='7'>No DFY Pack requests submitted yet.</td></tr>"
+            )
+
             proof_teasers_map = {}
             saved_rows_list = []
             for row in saved_scans_rows:
@@ -2198,9 +2441,19 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             <h1>🛰️ Star Intel — Founder Signups, License Keys &amp; Telemetry</h1>
             {created_banner}
             <div id="adminAjaxError" style="display:none;background:#FFF1F2;border:1.5px solid #FECDD3;color:#BE123C;border-radius:12px;padding:14px 18px;margin-bottom:20px;font-weight:700;"></div>
+            <h3 style="margin-top:0;">🔥 DFY Pack Requests ({total_dfy_requests})</h3>
+            <table>
+              <thead><tr><th>ID &amp; Time</th><th>Package</th><th>Company Domain</th><th>Work Email</th><th>Notes</th><th>Status</th><th>Quick Reply</th></tr></thead>
+              <tbody>{dfy_request_rows}</tbody>
+            </table>
             <section class="funnel-panel">
               <h2 style="margin:0 0 14px;font-size:18px;">📊 Visitor &amp; Funnel Activity</h2>
               <div class="stat-grid">
+                <div class="stat-card emerald">
+                  <div class="stat-lbl" style="color:#065F46;">DFY Pack Requests</div>
+                  <div class="stat-val" style="color:#059669;">{total_dfy_requests}</div>
+                  <div class="stat-sub">Inbound $400 / $750 leads</div>
+                </div>
                 <div class="stat-card">
                   <div class="stat-lbl">Saved Scans</div>
                   <div class="stat-val">{total_saved_scans}</div>
@@ -2452,9 +2705,22 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 init_db()
                 ensure_telemetry_tables()
                 clean_url = (
-                    raw_url.replace("https://", "").replace("http://", "").split("/")[0]
+                    raw_url.replace("https://", "")
+                    .replace("http://", "")
+                    .split("/")[0]
+                    .split("?")[0]
+                    .split("#")[0]
+                    .strip()
                     or "StealthStartup"
                 )
+                if not custom_desc and "." not in clean_url:
+                    self.send_json(
+                        {
+                            "error": f"Could not reach {clean_url} — please verify the domain spelling and try again"
+                        },
+                        400,
+                    )
+                    return
                 check_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
                 cache_key = f"{clean_url}|{custom_desc}|{custom_icp}".lower()
@@ -2564,6 +2830,28 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                         market_search = f_mkt.result()
                         contact_info = f_dns.result() if f_dns else {"dns_live": False, "emails": []}
                         mode_used = "PARALLEL LIVE RECON"
+
+                        home_usable = _has_usable_homepage_content(startup_home)
+                        dns_live = bool(contact_info.get("dns_live"))
+                        if not home_usable and not direct_pricing_ok:
+                            direct_home_raw, direct_home_ok = (
+                                _probe_direct_http_homepage(clean_url) if dns_live else ("", False)
+                            )
+                            if direct_home_ok:
+                                startup_home = direct_home_raw
+                                home_usable = True
+                            else:
+                                self.send_json(
+                                    {
+                                        "error": (
+                                            f"Could not reach {clean_url} — please verify the domain "
+                                            "spelling and try again"
+                                        )
+                                    },
+                                    400,
+                                )
+                                return
+
                         # Strictly verify target pricing ONLY against live target-owned pages
                         target_owned_chunks = []
                         if direct_pricing_ok and direct_pricing_raw:
