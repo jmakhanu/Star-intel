@@ -340,5 +340,79 @@ class TestAutoMarketFixes(unittest.TestCase):
         self.assertIn("vs. developer-first triage", body)
 
 
+class TestJinaFallbackAndDirectHtmlExtraction(unittest.TestCase):
+    def test_fetch_web_signal_falls_back_to_www_direct_html_on_jina_429(self):
+        err_429 = urllib.error.HTTPError(
+            "https://r.jina.ai/https://infisical.com",
+            429,
+            "Too Many Requests",
+            Message(),
+            io.BytesIO(b"rate limited"),
+        )
+        fail_bare = mock.MagicMock(status_code=403, text="Forbidden")
+        ok_www = mock.MagicMock(
+            status_code=200,
+            text=(
+                "<html><head><title>Infisical | Secrets Management</title>"
+                "<meta name='description' content='Open source secrets platform for engineering teams.'>"
+                "<style>body{color:red}</style><script>console.log('noise')</script></head>"
+                "<body><h1>Manage secrets securely across every environment</h1>"
+                "<p>Deploy on-prem or cloud with zero vendor lock-in and native Kubernetes sync.</p></body></html>"
+            ),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_db = os.path.join(tmpdir, "cache.db")
+            with (
+                mock.patch.dict(os.environ, {"SCRAPE_CACHE_DB_PATH": cache_db}, clear=False),
+                mock.patch.object(star_intel_growth.urllib.request, "urlopen", side_effect=err_429),
+                mock.patch.object(star_intel_growth._requests, "get", side_effect=[fail_bare, ok_www]) as mock_get,
+            ):
+                star_intel_growth.init_db()
+                text = star_intel_growth.fetch_web_signal("infisical.com")
+
+        self.assertIn("Infisical | Secrets Management", text)
+        self.assertIn("Manage secrets securely across every environment", text)
+        self.assertNotIn("console.log", text)
+        self.assertNotIn("body{color:red}", text)
+        called_urls = [c.args[0] for c in mock_get.call_args_list]
+        self.assertEqual(called_urls, ["https://infisical.com", "https://www.infisical.com"])
+
+    def test_fetch_web_signal_falls_back_on_jina_timeout(self):
+        ok_bare = mock.MagicMock(
+            status_code=200,
+            text=(
+                "<html><head><title>SigNoz | Open Source Observability</title></head>"
+                "<body><main><h1>OpenTelemetry-native logs, metrics, and traces in one tool</h1>"
+                "<p>Built for engineering teams switching off high Datadog bills.</p></main></body></html>"
+            ),
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_db = os.path.join(tmpdir, "cache.db")
+            with (
+                mock.patch.dict(os.environ, {"SCRAPE_CACHE_DB_PATH": cache_db}, clear=False),
+                mock.patch.object(star_intel_growth.urllib.request, "urlopen", side_effect=TimeoutError("timed out")),
+                mock.patch.object(star_intel_growth._requests, "get", return_value=ok_bare) as mock_get,
+            ):
+                star_intel_growth.init_db()
+                text = star_intel_growth.fetch_web_signal("signoz.io")
+
+        self.assertIn("SigNoz | Open Source Observability", text)
+        self.assertIn("OpenTelemetry-native logs, metrics, and traces", text)
+        self.assertTrue(app._has_usable_homepage_content(text))
+        self.assertEqual(mock_get.call_args.args[0], "https://signoz.io")
+
+    def test_probe_direct_http_homepage_fails_cleanly_when_all_fetches_fail(self):
+        fail_resp = mock.MagicMock(status_code=503, text="Service Unavailable")
+        with mock.patch.object(star_intel_growth._requests, "get", return_value=fail_resp) as mock_get:
+            txt, ok = app._probe_direct_http_homepage("broken-example.invalid")
+        self.assertFalse(ok)
+        self.assertEqual(txt, "")
+        self.assertEqual(
+            [c.args[0] for c in mock_get.call_args_list],
+            ["https://broken-example.invalid", "https://www.broken-example.invalid"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

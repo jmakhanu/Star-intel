@@ -21,6 +21,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from star_intel_growth import (
     init_db,
     fetch_web_signal,
+    fetch_direct_html_text,
     fetch_live_pricing_text,
     verify_pricing_against_scraped_text,
     extract_dollar_tokens,
@@ -732,31 +733,15 @@ def _has_usable_homepage_content(page_text: str) -> bool:
     return True
 
 
-def _probe_direct_http_homepage(domain: str, timeout: float = 6.0) -> tuple[str, bool]:
-    """Direct HTTP fallback check for a target domain homepage when Jina reader returned empty/error."""
+def _probe_direct_http_homepage(domain: str, timeout: float = 12.0) -> tuple[str, bool]:
+    """Direct browser-UA HTTP fallback (trying bare + www. + BeautifulSoup) when Jina reader fails."""
     clean = str(domain or "").strip()
     if not clean or "." not in clean:
         return "", False
-    target = clean if clean.startswith(("http://", "https://")) else f"https://{clean}"
-    try:
-        req = urllib.request.Request(
-            target,
-            headers={
-                "User-Agent": (
-                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-                ),
-                "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw_html = resp.read().decode("utf-8", errors="ignore")[:120_000]
-        cleaned = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", raw_html, flags=re.I | re.S)
-        cleaned = re.sub(r"<[^>]+>", " ", cleaned)
-        cleaned = re.sub(r"\s+", " ", cleaned).strip()[:8500]
-        return cleaned, _has_usable_homepage_content(cleaned)
-    except Exception:
+    cleaned, ok = fetch_direct_html_text(clean, timeout=timeout, max_chars=8500)
+    if not ok:
         return "", False
+    return cleaned, _has_usable_homepage_content(cleaned)
 
 
 def create_license_key(

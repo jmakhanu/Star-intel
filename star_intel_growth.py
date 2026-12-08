@@ -23,6 +23,25 @@ import urllib.request
 import urllib.parse
 import urllib.error
 
+try:
+    import requests as _requests
+except ImportError:
+    _requests = None
+
+try:
+    from bs4 import BeautifulSoup as _BeautifulSoup
+except ImportError:
+    _BeautifulSoup = None
+
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.7",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
 # Load .env
 for env_file in [".env", "../.env"]:
     if os.path.exists(env_file):
@@ -68,6 +87,132 @@ def init_db():
     conn.close()
 
 
+def extract_readable_html_text(raw_html: str, max_chars: int = 8500) -> str:
+    """Extract clean readable text from HTML using BeautifulSoup (with regex fallback)."""
+    html_str = str(raw_html or "")
+    if not html_str.strip():
+        return ""
+    if _BeautifulSoup is not None:
+        soup = _BeautifulSoup(html_str, "html.parser")
+        title_text = ""
+        if soup.title and soup.title.string:
+            title_text = " ".join(soup.title.string.split()).strip()
+        meta_desc = ""
+        meta_tag = soup.find("meta", attrs={"name": re.compile(r"^description$", re.I)})
+        if meta_tag and meta_tag.get("content"):
+            meta_desc = " ".join(str(meta_tag["content"]).split()).strip()
+        for tag in soup(["script", "style", "noscript", "svg", "iframe", "template"]):
+            tag.decompose()
+        body_text = " ".join(soup.get_text(" ", strip=True).split()).strip()
+        parts = []
+        if title_text and title_text.lower() not in body_text[:200].lower():
+            parts.append(f"Title: {title_text}")
+        if meta_desc and meta_desc.lower() not in body_text[:400].lower():
+            parts.append(f"Description: {meta_desc}")
+        if body_text:
+            parts.append(body_text)
+        return "\n".join(parts).strip()[:max_chars]
+
+    cleaned = re.sub(r"<(script|style|noscript|svg|iframe|template)[^>]*>.*?</\1>", " ", html_str, flags=re.I | re.S)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()[:max_chars]
+
+
+def _build_direct_candidate_urls(url_or_domain: str) -> list:
+    """Return both https://<domain><path> and https://www.<domain><path> candidates."""
+    raw = str(url_or_domain or "").strip()
+    if not raw:
+        return []
+    if not raw.startswith(("http://", "https://")):
+        raw = f"https://{raw.lstrip('/')}"
+    parsed = urllib.parse.urlparse(raw)
+    host = (parsed.netloc or "").strip().lower()
+    if not host or "." not in host:
+        return []
+    path_q = (parsed.path or "") + (f"?{parsed.query}" if parsed.query else "")
+    scheme = parsed.scheme if parsed.scheme in ("http", "https") else "https"
+
+    candidates = []
+    if host.startswith("www."):
+        bare = host[4:]
+        candidates.append(f"{scheme}://{host}{path_q}")
+        if bare:
+            candidates.append(f"{scheme}://{bare}{path_q}")
+    else:
+        candidates.append(f"{scheme}://{host}{path_q}")
+        candidates.append(f"{scheme}://www.{host}{path_q}")
+
+    deduped = []
+    for u in candidates:
+        if u not in deduped:
+            deduped.append(u)
+    return deduped
+
+
+def fetch_direct_html_text(url_or_domain: str, timeout: float = 12.0, max_chars: int = 8500) -> tuple[str, bool]:
+    """
+    Direct browser-UA GET fallback trying both https://<domain> and https://www.<domain>,
+    extracting readable text via BeautifulSoup. Returns (text, ok).
+    """
+    candidates = _build_direct_candidate_urls(url_or_domain)
+    for url in candidates:
+        try:
+            if _requests is not None:
+                resp = _requests.get(url, headers=BROWSER_HEADERS, timeout=timeout, allow_redirects=True)
+                if resp.status_code >= 400:
+                    continue
+                raw_html = resp.text or ""
+            else:
+                req = urllib.request.Request(url, headers=BROWSER_HEADERS)
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    if getattr(resp, "status", 200) >= 400:
+                        continue
+                    raw_html = resp.read().decode("utf-8", errors="ignore")
+            extracted = extract_readable_html_text(raw_html, max_chars=max_chars)
+            if len(extracted) >= 40:
+                return extracted, True
+        except Exception:
+            continue
+    return "", False
+
+
+def _is_jina_error_body(text: str) -> bool:
+    raw = str(text or "").strip()
+    if len(raw) < 60:
+        return True
+    low = raw.lower()
+    if "warning: target url returned error" in low and len(raw) < 400:
+        return True
+    if any(
+        tok in low
+        for tok in (
+            "rate limit exceeded",
+            "too many requests",
+            "403 forbidden",
+            "502 bad gateway",
+            "503 service unavailable",
+            "504 gateway timeout",
+        )
+    ) and len(raw) < 600:
+        return True
+    return False
+
+
+def _cache_scraped_text(db_path: str, target: str, text: str):
+    if len(text) <= 100:
+        return
+    try:
+        conn = sqlite3.connect(db_path, timeout=15)
+        conn.execute(
+            "INSERT OR REPLACE INTO scrape_cache (query, content, timestamp) VALUES (?, ?, ?)",
+            (target, text, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
 def fetch_web_signal(url_or_query: str) -> str:
     target = url_or_query.strip()
     db_path = _resolve_scrape_db_path()
@@ -83,6 +228,7 @@ def fetch_web_signal(url_or_query: str) -> str:
     except Exception:
         pass
 
+    is_url_target = target.startswith("http") or ("." in target and " " not in target)
     if not target.startswith("http"):
         if "." in target and " " not in target:
             reader_url = f"https://r.jina.ai/https://{target}"
@@ -98,33 +244,43 @@ def fetch_web_signal(url_or_query: str) -> str:
             "Accept": "text/plain"
         }
     )
+    jina_err = None
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=15) as resp:
             text = resp.read().decode("utf-8", errors="ignore")[:8500]
-            if len(text) > 100:
-                try:
-                    conn = sqlite3.connect(db_path, timeout=15)
-                    conn.execute(
-                        "INSERT OR REPLACE INTO scrape_cache (query, content, timestamp) VALUES (?, ?, ?)",
-                        (target, text, datetime.now(timezone.utc).isoformat())
-                    )
-                    conn.commit()
-                    conn.close()
-                except Exception:
-                    pass
-            return text
+            if not is_url_target or not _is_jina_error_body(text):
+                _cache_scraped_text(db_path, target, text)
+                return text
+            jina_err = "unusable or error response body"
+    except urllib.error.HTTPError as e:
+        jina_err = f"HTTP {e.code} {e.reason}"
     except Exception as e:
-        return f"Context for {url_or_query}: {e}"
+        jina_err = f"{type(e).__name__}: {e}"
+
+    if is_url_target:
+        print(
+            f"    [Fetch Fallback] r.jina.ai failed for {target} ({jina_err}); "
+            "trying direct browser GET (bare + www)...",
+            flush=True,
+        )
+        direct_text, direct_ok = fetch_direct_html_text(target, timeout=12.0, max_chars=8500)
+        if direct_ok and direct_text:
+            _cache_scraped_text(db_path, target, direct_text)
+            return direct_text
+
+    return f"Context for {url_or_query}: {jina_err}"
 
 
 def verify_domain_and_emails(domain_or_url: str) -> dict:
     clean_domain = re.sub(r"^https?://", "", domain_or_url.strip()).split("/")[0].replace("www.", "")
     dns_live = False
-    try:
-        socket.gethostbyname(clean_domain)
-        dns_live = True
-    except Exception:
-        dns_live = False
+    for host_candidate in (clean_domain, f"www.{clean_domain}"):
+        try:
+            socket.gethostbyname(host_candidate)
+            dns_live = True
+            break
+        except Exception:
+            continue
 
     emails = set()
     if dns_live:
@@ -695,28 +851,13 @@ def fetch_live_pricing_text(url: str, timeout: float = 9.0) -> tuple[str, bool]:
     if is_usable_pricing_page(text):
         return text, True
 
-    # Direct HTTP fallback (strips script/style/HTML tags)
-    try:
-        req = urllib.request.Request(
-            target,
-            headers={
-                "User-Agent": (
-                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-                ),
-                "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw_html = resp.read().decode("utf-8", errors="ignore")[:120_000]
-        cleaned = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", raw_html, flags=re.I | re.S)
-        cleaned = re.sub(r"<[^>]+>", " ", cleaned)
-        cleaned = re.sub(r"\s+", " ", cleaned).strip()[:12_000]
-        if is_usable_pricing_page(cleaned):
-            return cleaned, True
+    # Direct HTTP fallback using browser User-Agent + BeautifulSoup (tries bare and www.)
+    cleaned, direct_ok = fetch_direct_html_text(target, timeout=timeout, max_chars=12_000)
+    if direct_ok and is_usable_pricing_page(cleaned):
+        return cleaned, True
+    if direct_ok:
         return cleaned, False
-    except Exception:
-        return text if not str(text).startswith("Context for ") else "", False
+    return text if not str(text).startswith("Context for ") else "", False
 
 
 def verify_pricing_against_scraped_text(
