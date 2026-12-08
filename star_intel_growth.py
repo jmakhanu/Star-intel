@@ -15,7 +15,9 @@ import csv
 import re
 import socket
 import sqlite3
+import time
 import argparse
+import email.utils
 from datetime import datetime, timezone
 import urllib.request
 import urllib.parse
@@ -136,6 +138,99 @@ def verify_domain_and_emails(domain_or_url: str) -> dict:
     return {"domain": clean_domain, "dns_live": dns_live, "emails": list(emails)[:5]}
 
 
+MAX_USER_PROMPT_CHARS = int(os.getenv("LLM_MAX_USER_PROMPT_CHARS", "6500"))
+LLM_REQUEST_TIMEOUT_SEC = int(os.getenv("LLM_REQUEST_TIMEOUT_SEC", "60"))
+LLM_BACKOFF_SCHEDULE_SEC = (10.0, 20.0)
+_TRANSIENT_HTTP_CODES = {408, 429, 500, 502, 503, 504}
+
+
+def _trim_prompt_text(text: str, max_chars: int = MAX_USER_PROMPT_CHARS) -> str:
+    """Compact scraped webpage noise and enforce a safe char ceiling for Groq TPM limits."""
+    raw = str(text or "")
+    # Strip markdown image embeds and collapse noisy whitespace
+    cleaned = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", raw)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if max_chars <= 0 or len(cleaned) <= max_chars:
+        return cleaned
+    marker = "\n...[truncated for LLM token budget]"
+    budget = max(0, max_chars - len(marker))
+    trimmed = cleaned[:budget]
+    # Prefer cutting at a newline or space boundary to keep JSON/context clean
+    cut = trimmed.rfind("\n")
+    if cut < int(budget * 0.75):
+        cut = trimmed.rfind(" ")
+    if cut > int(budget * 0.5):
+        trimmed = trimmed[:cut]
+    return trimmed.rstrip() + marker
+
+
+def _parse_retry_after(headers, error_text: str, backoff_idx: int) -> float:
+    """Parse HTTP Retry-After header (seconds or HTTP-date), Groq hint, or fallback 10s -> 20s."""
+    default_wait = LLM_BACKOFF_SCHEDULE_SEC[min(backoff_idx, len(LLM_BACKOFF_SCHEDULE_SEC) - 1)]
+    if headers:
+        raw_ra = headers.get("Retry-After")
+        if raw_ra:
+            ra_str = str(raw_ra).strip()
+            try:
+                val = float(ra_str)
+                if val > 0:
+                    return min(max(val, 1.0), 60.0)
+            except ValueError:
+                try:
+                    dt = email.utils.parsedate_to_datetime(ra_str)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    delta = (dt - datetime.now(timezone.utc)).total_seconds()
+                    if delta > 0:
+                        return min(max(delta, 1.0), 60.0)
+                except Exception:
+                    pass
+    if error_text:
+        m_sec = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*s", error_text, re.IGNORECASE)
+        if m_sec:
+            try:
+                return min(max(float(m_sec.group(1)) + 1.0, 1.0), 60.0)
+            except ValueError:
+                pass
+        m_ms = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*ms", error_text, re.IGNORECASE)
+        if m_ms:
+            try:
+                return min(max(float(m_ms.group(1)) / 1000.0 + 1.0, 1.0), 60.0)
+            except ValueError:
+                pass
+    return default_wait
+
+
+def _extract_json_object(content: str) -> dict:
+    cleaned = re.sub(r"<think>.*?</think>", "", str(content or ""), flags=re.DOTALL).strip()
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned)
+    s, e = cleaned.find("{"), cleaned.rfind("}")
+    if s == -1 or e == -1 or e < s:
+        raise ValueError(f"No JSON object found in LLM output: {cleaned[:200]!r}")
+    parsed = json.loads(cleaned[s:e + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Expected JSON object from LLM, got {type(parsed).__name__}")
+    return parsed
+
+
+def _extract_http_error_message(err_body: str) -> str:
+    body = (err_body or "").strip()
+    if not body:
+        return ""
+    try:
+        parsed = json.loads(body)
+        if isinstance(parsed, dict):
+            err_obj = parsed.get("error")
+            if isinstance(err_obj, dict):
+                return str(err_obj.get("message") or body)[:400]
+            if err_obj:
+                return str(err_obj)[:400]
+    except Exception:
+        pass
+    return body[:400]
+
+
 def fetch_active_groq_models(api_key: str) -> list:
     req = urllib.request.Request(
         "https://api.groq.com/openai/v1/models",
@@ -145,51 +240,245 @@ def fetch_active_groq_models(api_key: str) -> list:
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             all_ids = [m["id"] for m in data.get("data", []) if m.get("active", True)]
-            skip = ("whisper", "tts", "guard", "vision", "embed", "orpheus", "allam", "playai")
+            skip = ("whisper", "tts", "guard", "vision", "embed", "orpheus", "allam", "playai", "compound")
             chat = [m for m in all_ids if not any(s in m.lower() for s in skip)]
-            chat.sort(key=lambda m: 0 if any(k in m.lower() for k in ("120b", "70b", "qwen", "llama-3.3")) else 1)
-            return chat
-    except Exception:
-        return ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
+            chat.sort(key=lambda m: 0 if any(k in m.lower() for k in ("llama-3.3", "70b", "qwen", "120b")) else 1)
+            return chat[:5] if chat else ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+    except Exception as e:
+        print(f"    [LLM Warning] Failed to list active Groq models ({type(e).__name__}: {e}); using fallback list.", flush=True)
+        return ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+
+
+def _invoke_openai_compatible(
+    provider: str,
+    endpoint: str,
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    extra_headers: dict | None = None,
+    timeout: int = LLM_REQUEST_TIMEOUT_SEC,
+) -> dict:
+    payload = json.dumps({
+        "model": model,
+        "temperature": 0.2,
+        "messages": [
+            {"role": "system", "content": system_prompt + "\nIMPORTANT: Output ONLY valid raw JSON."},
+            {"role": "user", "content": user_prompt},
+        ],
+    }).encode("utf-8")
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "User-Agent": "StarIntel/3.5",
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(endpoint, data=payload, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+        content = raw["choices"][0]["message"]["content"]
+        return _extract_json_object(content)
+
+
+def _invoke_gemini(
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    timeout: int = LLM_REQUEST_TIMEOUT_SEC,
+) -> dict:
+    endpoint = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{urllib.parse.quote(model, safe='')}:generateContent?key={urllib.parse.quote(api_key, safe='')}"
+    )
+    payload = json.dumps({
+        "systemInstruction": {
+            "parts": [{"text": system_prompt + "\nIMPORTANT: Output ONLY valid raw JSON."}]
+        },
+        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+        },
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        endpoint,
+        data=payload,
+        headers={"Content-Type": "application/json", "User-Agent": "StarIntel/3.5"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+        candidates = raw.get("candidates") or []
+        parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+        text = "".join(str(p.get("text") or "") for p in parts)
+        return _extract_json_object(text)
+
+
+def _call_provider_with_retries(
+    provider: str,
+    models: list,
+    invoke_fn,
+    failures: list,
+) -> dict | None:
+    """Run provider models with structured error logging and 10s -> 20s / Retry-After backoff."""
+    for model in models:
+        for attempt in range(2):
+            try:
+                parsed = invoke_fn(model)
+                print(f"    [LLM Success] Synthesized using {provider} model: {model}", flush=True)
+                return parsed
+            except urllib.error.HTTPError as e:
+                try:
+                    raw_body = e.read().decode("utf-8", errors="replace")
+                except Exception:
+                    raw_body = ""
+                err_msg = _extract_http_error_message(raw_body) or str(e.reason)
+                summary = f"{provider}/{model} HTTP {e.code}: {err_msg}"
+                failures.append(summary)
+                print(
+                    f"    [LLM Error] provider={provider} model={model} attempt={attempt + 1}/2 "
+                    f"status={e.code} message={err_msg}",
+                    flush=True,
+                )
+                if e.code in (401, 403):
+                    # Auth/permission failure applies to all models on this provider
+                    return None
+                if e.code in _TRANSIENT_HTTP_CODES:
+                    # Groq returns 429 "Request too large" when a model's hard OTPM/TPM ceiling is smaller than the single request
+                    low_msg = err_msg.lower()
+                    if e.code == 429 and ("request too large" in low_msg or "exceed the enforced limit" in low_msg):
+                        print(
+                            f"    [LLM Skip] provider={provider} model={model} hard request/OTPM cap hit; moving to next model.",
+                            flush=True,
+                        )
+                        break
+                    wait_s = _parse_retry_after(e.headers, err_msg, attempt)
+                    next_action = "retrying same model" if attempt == 0 else "moving to next model"
+                    print(
+                        f"    [LLM Backoff] provider={provider} model={model} status={e.code} "
+                        f"sleeping {wait_s:.1f}s before {next_action}...",
+                        flush=True,
+                    )
+                    time.sleep(wait_s)
+                    continue
+                # Non-transient 4xx (e.g. 400, 404, 413): skip immediately to next model
+                break
+            except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
+                summary = f"{provider}/{model} {type(e).__name__}: {e}"
+                failures.append(summary)
+                print(
+                    f"    [LLM Error] provider={provider} model={model} attempt={attempt + 1}/2 "
+                    f"status=TIMEOUT/NETWORK message={type(e).__name__}: {e}",
+                    flush=True,
+                )
+                wait_s = _parse_retry_after(None, str(e), attempt)
+                next_action = "retrying same model" if attempt == 0 else "moving to next model"
+                print(
+                    f"    [LLM Backoff] provider={provider} model={model} "
+                    f"sleeping {wait_s:.1f}s before {next_action}...",
+                    flush=True,
+                )
+                time.sleep(wait_s)
+                continue
+            except Exception as e:
+                summary = f"{provider}/{model} {type(e).__name__}: {e}"
+                failures.append(summary)
+                print(
+                    f"    [LLM Error] provider={provider} model={model} attempt={attempt + 1}/2 "
+                    f"status=PARSE/ERR message={type(e).__name__}: {e}",
+                    flush=True,
+                )
+                break
+    return None
 
 
 def call_llm(system_prompt: str, user_prompt: str) -> dict:
-    api_key = os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise RuntimeError("Missing GROQ_API_KEY or OPENAI_API_KEY in environment.")
+    groq_key = (os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip()
+    gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+    openrouter_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
 
-    models = fetch_active_groq_models(api_key)
-    for model in models:
-        payload = json.dumps({
-            "model": model,
-            "temperature": 0.2,
-            "messages": [
-                {"role": "system", "content": system_prompt + "\nIMPORTANT: Output ONLY valid raw JSON."},
-                {"role": "user", "content": user_prompt}
-            ]
-        }).encode("utf-8")
-
-        req = urllib.request.Request(
-            "https://api.groq.com/openai/v1/chat/completions",
-            data=payload,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-                "User-Agent": "StarIntel/3.5"
-            }
+    if not any((groq_key, gemini_key, openrouter_key)):
+        raise RuntimeError(
+            "Missing LLM API key: set GROQ_API_KEY (or fallback GEMINI_API_KEY / OPENROUTER_API_KEY)."
         )
-        try:
-            with urllib.request.urlopen(req, timeout=45) as resp:
-                content = json.loads(resp.read().decode("utf-8"))["choices"][0]["message"]["content"]
-                cleaned = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
-                cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned)
-                s, e = cleaned.find("{"), cleaned.rfind("}")
-                parsed = json.loads(cleaned[s:e+1])
-                print(f"    [LLM Success] Synthesized using active model: {model}")
-                return parsed
-        except Exception:
-            continue
-    raise RuntimeError("All active LLM models failed.")
+
+    capped_user_prompt = _trim_prompt_text(user_prompt, MAX_USER_PROMPT_CHARS)
+    if len(capped_user_prompt) < len(str(user_prompt or "")):
+        print(
+            f"    [LLM Prompt Cap] Trimmed user_prompt from {len(str(user_prompt))} to {len(capped_user_prompt)} chars.",
+            flush=True,
+        )
+
+    failures = []
+
+    # 1. Primary provider: Groq
+    if groq_key:
+        groq_models = fetch_active_groq_models(groq_key)
+        res = _call_provider_with_retries(
+            provider="groq",
+            models=groq_models,
+            invoke_fn=lambda m: _invoke_openai_compatible(
+                provider="groq",
+                endpoint="https://api.groq.com/openai/v1/chat/completions",
+                api_key=groq_key,
+                model=m,
+                system_prompt=system_prompt,
+                user_prompt=capped_user_prompt,
+            ),
+            failures=failures,
+        )
+        if res is not None:
+            return res
+
+    # 2. Optional fallback: Google Gemini
+    if gemini_key:
+        raw_gemini_models = os.getenv("GEMINI_MODELS") or os.getenv("GEMINI_MODEL") or "gemini-2.5-flash,gemini-2.0-flash"
+        gemini_models = [m.strip() for m in raw_gemini_models.split(",") if m.strip()]
+        res = _call_provider_with_retries(
+            provider="gemini",
+            models=gemini_models,
+            invoke_fn=lambda m: _invoke_gemini(
+                api_key=gemini_key,
+                model=m,
+                system_prompt=system_prompt,
+                user_prompt=capped_user_prompt,
+            ),
+            failures=failures,
+        )
+        if res is not None:
+            return res
+
+    # 3. Optional fallback: OpenRouter
+    if openrouter_key:
+        raw_or_models = (
+            os.getenv("OPENROUTER_MODELS")
+            or os.getenv("OPENROUTER_MODEL")
+            or "google/gemini-2.0-flash-001,meta-llama/llama-3.3-70b-instruct"
+        )
+        or_models = [m.strip() for m in raw_or_models.split(",") if m.strip()]
+        res = _call_provider_with_retries(
+            provider="openrouter",
+            models=or_models,
+            invoke_fn=lambda m: _invoke_openai_compatible(
+                provider="openrouter",
+                endpoint="https://openrouter.ai/api/v1/chat/completions",
+                api_key=openrouter_key,
+                model=m,
+                system_prompt=system_prompt,
+                user_prompt=capped_user_prompt,
+                extra_headers={
+                    "HTTP-Referer": "https://star-intel.onrender.com",
+                    "X-Title": "Star Intel",
+                },
+            ),
+            failures=failures,
+        )
+        if res is not None:
+            return res
+
+    tail = "; ".join(failures[-4:]) if failures else "no models available"
+    raise RuntimeError(f"All active LLM models failed ({tail}).")
 
 
 def _clean_sentence(text: str) -> str:

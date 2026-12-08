@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import io
 import json
 import os
 import sqlite3
@@ -7,10 +8,13 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from email.message import Message
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
 import app
+import auto_market
+import star_intel_growth
 from star_intel_growth import extract_dollar_tokens, strip_unverified_dollar_claims
 from switch_leads import _VERTICAL_CATEGORY_PACKS
 
@@ -198,6 +202,142 @@ class TestAppEndpointsAndDomainGuard(unittest.TestCase):
         self.assertNotIn("{{DFY_MAILTO_HREF}}", page)
         self.assertNotIn("{{RETAINER_MAILTO_HREF}}", page)
         self.assertNotIn('href="mailto:', page)
+
+
+class TestCallLLMHardening(unittest.TestCase):
+    def test_trim_prompt_text_enforces_cap_and_strips_images(self):
+        noisy = "Header\n![logo](https://cdn.example.com/huge.png)\n\n\n\n" + ("word " * 2500)
+        trimmed = star_intel_growth._trim_prompt_text(noisy, max_chars=500)
+        self.assertLessEqual(len(trimmed), 500)
+        self.assertNotIn("![logo]", trimmed)
+        self.assertIn("[truncated for LLM token budget]", trimmed)
+
+    def test_parse_retry_after_and_backoff_schedule(self):
+        hdrs = Message()
+        hdrs["Retry-After"] = "14"
+        self.assertEqual(star_intel_growth._parse_retry_after(hdrs, "", 0), 14.0)
+        self.assertEqual(star_intel_growth._parse_retry_after(None, "Please try again in 7.5s.", 0), 8.5)
+        self.assertEqual(star_intel_growth._parse_retry_after(None, "", 0), 10.0)
+        self.assertEqual(star_intel_growth._parse_retry_after(None, "", 1), 20.0)
+
+    def test_groq_429_retries_with_retry_after_and_logs(self):
+        hdrs = Message()
+        hdrs["Retry-After"] = "12"
+        err_429 = urllib.error.HTTPError(
+            "https://api.groq.com/openai/v1/chat/completions",
+            429,
+            "Too Many Requests",
+            hdrs,
+            io.BytesIO(b'{"error": {"message": "Rate limit reached for model"}}'),
+        )
+        ok_resp = mock.MagicMock()
+        ok_resp.__enter__.return_value.read.return_value = json.dumps(
+            {"choices": [{"message": {"content": '{"startup_name": "Aikido"}'}}]}
+        ).encode("utf-8")
+
+        with (
+            mock.patch.dict(os.environ, {"GROQ_API_KEY": "gsk_test", "GEMINI_API_KEY": "", "OPENROUTER_API_KEY": ""}, clear=False),
+            mock.patch.object(star_intel_growth, "fetch_active_groq_models", return_value=["llama-3.3-70b-versatile"]),
+            mock.patch.object(star_intel_growth.urllib.request, "urlopen", side_effect=[err_429, ok_resp]),
+            mock.patch.object(star_intel_growth.time, "sleep") as mock_sleep,
+        ):
+            out = star_intel_growth.call_llm("sys", "user")
+
+        self.assertEqual(out, {"startup_name": "Aikido"})
+        mock_sleep.assert_called_once_with(12.0)
+
+    def test_gemini_fallback_when_groq_exhausted(self):
+        err_500 = urllib.error.HTTPError(
+            "https://api.groq.com/openai/v1/chat/completions",
+            500,
+            "Internal Server Error",
+            Message(),
+            io.BytesIO(b'{"error": {"message": "upstream failure"}}'),
+        )
+        gemini_resp = mock.MagicMock()
+        gemini_resp.__enter__.return_value.read.return_value = json.dumps(
+            {"candidates": [{"content": {"parts": [{"text": '{"startup_name": "SigNoz"}'}]}}]}
+        ).encode("utf-8")
+
+        with (
+            mock.patch.dict(
+                os.environ,
+                {
+                    "GROQ_API_KEY": "gsk_test",
+                    "GEMINI_API_KEY": "gem_test",
+                    "GEMINI_MODEL": "gemini-2.5-flash",
+                    "OPENROUTER_API_KEY": "",
+                },
+                clear=False,
+            ),
+            mock.patch.object(star_intel_growth, "fetch_active_groq_models", return_value=["llama-3.3-70b-versatile"]),
+            mock.patch.object(star_intel_growth.urllib.request, "urlopen", side_effect=[err_500, err_500, gemini_resp]),
+            mock.patch.object(star_intel_growth.time, "sleep") as mock_sleep,
+        ):
+            out = star_intel_growth.call_llm("sys", "user")
+
+        self.assertEqual(out, {"startup_name": "SigNoz"})
+        self.assertEqual([c.args[0] for c in mock_sleep.call_args_list], [10.0, 20.0])
+
+
+class TestAutoMarketFixes(unittest.TestCase):
+    def test_clean_one_sentence_preserves_abbreviations(self):
+        s1 = "No granular hardware-fit guidance; users must guess model size vs. GPU RAM. Second sentence dropped."
+        self.assertEqual(
+            auto_market.clean_one_sentence(s1),
+            "No granular hardware-fit guidance; users must guess model size vs. GPU RAM",
+        )
+        s2 = "Built for Acme Inc. and Dr. Jane, e.g. SOC2 audits, i.e. zero manual work. Extra text."
+        self.assertEqual(
+            auto_market.clean_one_sentence(s2),
+            "Built for Acme Inc. and Dr. Jane, e.g. SOC2 audits, i.e. zero manual work",
+        )
+
+    def test_load_targets_file_csv_and_plain(self):
+        funded_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "funded_targets.csv")
+        rows = auto_market.load_targets_file(funded_path)
+        self.assertEqual(
+            [r["domain"] for r in rows],
+            ["aikido.dev", "endorlabs.com", "infisical.com", "signoz.io", "betterstack.com"],
+        )
+
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False, encoding="utf-8") as tf:
+            tf.write("# curated list\nhttps://www.aikido.dev,willem@aikido.dev,Willem\nendorlabs.com\n")
+            tmp_path = tf.name
+        try:
+            parsed = auto_market.load_targets_file(tmp_path)
+            self.assertEqual(len(parsed), 2)
+            self.assertEqual(parsed[0]["domain"], "aikido.dev")
+            self.assertEqual(parsed[0]["email"], "willem@aikido.dev")
+            self.assertEqual(parsed[0]["first_name"], "Willem")
+            self.assertEqual(parsed[1]["domain"], "endorlabs.com")
+            self.assertEqual(parsed[1]["email"], "")
+        finally:
+            os.unlink(tmp_path)
+
+    def test_build_outreach_email_under_90_words_no_links_no_pricing(self):
+        data = {
+            "startup_name": "Aikido Security",
+            "competitor_matrix": [
+                {
+                    "competitor_name": "Snyk",
+                    "exploitable_product_gap": (
+                        "Snyk bundles noisy alerts vs. developer-first triage, e.g. requiring manual deduplication across repos."
+                    ),
+                }
+            ],
+        }
+        subj, body = auto_market.build_outreach_email("aikido.dev", data, first_name="Willem", source="targets_file")
+        self.assertIn("Aikido Security vs Snyk", subj)
+        self.assertTrue(body.startswith("Hi Willem,"))
+        self.assertLess(len(body.split()), 90)
+        self.assertNotIn("http://", body)
+        self.assertNotIn("https://", body)
+        self.assertNotIn("onrender.com", body)
+        self.assertNotIn("$400", body)
+        self.assertNotIn("$", body)
+        self.assertIn("free 1-page sample battlecard", body.lower())
+        self.assertIn("vs. developer-first triage", body)
 
 
 if __name__ == "__main__":
