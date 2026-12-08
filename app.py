@@ -30,6 +30,7 @@ from star_intel_growth import (
     verify_domain_and_emails,
     call_llm,
     build_comparison_copy_block,
+    filter_switch_intent_threads,
 )
 from switch_leads import (
     init_switch_leads_db,
@@ -411,7 +412,25 @@ def log_scan_event(domain, user_email, mode, ip_addr):
         print("Telemetry log warning:", e)
 
 
-def get_cached_analysis(cache_key):
+ANALYSIS_CACHE_TTL_SEC = 86400  # 24-hour domain analysis cache TTL
+
+
+def normalize_analysis_domain(raw_url: str) -> str:
+    """Normalize input URL/domain so www/scheme/case/path variants share one cache key."""
+    s = str(raw_url or "").strip()
+    if not s:
+        return "StealthStartup"
+    if "://" in s:
+        host = urllib.parse.urlparse(s).netloc
+    else:
+        host = s.split("/")[0].split("?")[0].split("#")[0]
+    host = host.split("@")[-1].split(":")[0].strip().strip(".").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    return host or "StealthStartup"
+
+
+def get_cached_analysis(cache_key, ttl_sec: int = ANALYSIS_CACHE_TTL_SEC):
     try:
         ensure_telemetry_tables()
         conn = _connect_db()
@@ -421,14 +440,19 @@ def get_cached_analysis(cache_key):
             (cache_key,),
         ).fetchone()
         conn.close()
-        if row and (int(datetime.now(timezone.utc).timestamp()) - int(row[1])) < 3600:
-            return json.loads(row[0])
+        if row and (int(datetime.now(timezone.utc).timestamp()) - int(row[1])) < ttl_sec:
+            parsed = json.loads(row[0])
+            if isinstance(parsed, dict) and not parsed.get("error"):
+                return parsed
     except Exception:
         pass
     return None
 
 
 def set_cached_analysis(cache_key, data_dict):
+    # Never cache failed or error payloads
+    if not isinstance(data_dict, dict) or data_dict.get("error"):
+        return
     try:
         ensure_telemetry_tables()
         conn = _connect_db()
@@ -2689,15 +2713,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             try:
                 init_db()
                 ensure_telemetry_tables()
-                clean_url = (
-                    raw_url.replace("https://", "")
-                    .replace("http://", "")
-                    .split("/")[0]
-                    .split("?")[0]
-                    .split("#")[0]
-                    .strip()
-                    or "StealthStartup"
-                )
+                clean_url = normalize_analysis_domain(raw_url)
                 if not custom_desc and "." not in clean_url:
                     self.send_json(
                         {
@@ -2708,7 +2724,12 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                     return
                 check_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
-                cache_key = f"{clean_url}|{custom_desc}|{custom_icp}".lower()
+                cache_key = (
+                    clean_url
+                    if not custom_desc and not custom_icp
+                    else f"{clean_url}|{custom_desc}|{custom_icp}".lower()
+                )
+                legacy_cache_key = f"{clean_url}|{custom_desc}|{custom_icp}".lower()
                 scan_id = make_scan_id(cache_key, check_date)
                 _, existing_cl_unlocked, existing_cl_plan = get_scan_record_with_meta(scan_id)
                 auto_client_unlock = True if (admin_ok and concierge_req) else None
@@ -2719,10 +2740,22 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                     domain=clean_url,
                     referrer_host=ref_host,
                 )
-                cached = get_cached_analysis(cache_key)
-                if cached and not qs.get("nocache"):
+                refresh_val = str(qs.get("refresh", [""])[0]).strip().lower()
+                bypass_cache = refresh_val in ("1", "true", "yes") or bool(qs.get("nocache"))
+                cached = None
+                if not bypass_cache:
+                    cached = get_cached_analysis(cache_key)
+                    if cached is None and legacy_cache_key != cache_key:
+                        cached = get_cached_analysis(legacy_cache_key)
+                if cached:
                     cache_dirty = False
                     cached_leads_list = cached.get("switch_leads")
+                    if isinstance(cached_leads_list, list):
+                        filtered_cached_leads = filter_switch_intent_threads(cached_leads_list)
+                        if len(filtered_cached_leads) != len(cached_leads_list):
+                            cached["switch_leads"] = filtered_cached_leads
+                            cached_leads_list = filtered_cached_leads
+                            cache_dirty = True
                     need_lead_upgrade = (
                         not isinstance(cached_leads_list, list)
                         or (target_max_leads > 15 and len(cached_leads_list) < target_max_leads)
@@ -2739,10 +2772,10 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                             use_cache=(target_max_leads <= 15),
                             allowed_price_amounts=_collect_verified_price_amounts(cached),
                         )
-                        cached["switch_leads"] = sw_res["leads"]
+                        cached["switch_leads"] = filter_switch_intent_threads(sw_res["leads"])
                         cached["switch_leads_meta"] = {
                             "cached": sw_res["cached"],
-                            "observed_count": sw_res["observed_count"],
+                            "observed_count": len(cached["switch_leads"]),
                             "scan_date": sw_res["scan_date"],
                             "max_leads": sw_res.get("max_leads", target_max_leads),
                         }
@@ -2780,6 +2813,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                         out = format_unlocked_payload(cached, scan_id, existing_cl_plan or "DFY Client Pack")
                     else:
                         out = apply_teaser_gate(cached, scan_id)
+                    out["cached"] = True
                     self.send_json(out, 200)
                     return
 
@@ -2991,10 +3025,11 @@ STRICT ANTI-HALLUCINATION PRICING RULES (NON-NEGOTIABLE):
                 data["mode_used"] = mode_used
                 data["dns_live"] = contact_info["dns_live"]
                 data["verified_emails"] = contact_info["emails"]
-                data["switch_leads"] = sw_res["leads"]
+                filtered_leads = filter_switch_intent_threads(sw_res["leads"])
+                data["switch_leads"] = filtered_leads
                 data["switch_leads_meta"] = {
                     "cached": sw_res["cached"],
-                    "observed_count": sw_res["observed_count"],
+                    "observed_count": len(filtered_leads),
                     "queries_executed": sw_res["queries_executed"],
                     "scan_date": sw_res["scan_date"],
                     "max_leads": sw_res.get("max_leads", target_max_leads),
@@ -3016,6 +3051,7 @@ STRICT ANTI-HALLUCINATION PRICING RULES (NON-NEGOTIABLE):
                     out = format_unlocked_payload(data, scan_id, existing_cl_plan or "DFY Client Pack")
                 else:
                     out = apply_teaser_gate(data, scan_id)
+                out["cached"] = False
                 self.send_json(out, 200)
             except Exception as e:
                 self.send_json({"error": str(e)}, 500)

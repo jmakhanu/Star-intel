@@ -15,6 +15,7 @@ from unittest import mock
 import app
 import auto_market
 import star_intel_growth
+import switch_leads
 from star_intel_growth import extract_dollar_tokens, strip_unverified_dollar_claims
 from switch_leads import _VERTICAL_CATEGORY_PACKS
 
@@ -205,6 +206,12 @@ class TestAppEndpointsAndDomainGuard(unittest.TestCase):
 
 
 class TestCallLLMHardening(unittest.TestCase):
+    def setUp(self):
+        star_intel_growth.clear_model_cooldowns()
+
+    def tearDown(self):
+        star_intel_growth.clear_model_cooldowns()
+
     def test_trim_prompt_text_enforces_cap_and_strips_images(self):
         noisy = "Header\n![logo](https://cdn.example.com/huge.png)\n\n\n\n" + ("word " * 2500)
         trimmed = star_intel_growth._trim_prompt_text(noisy, max_chars=500)
@@ -220,9 +227,9 @@ class TestCallLLMHardening(unittest.TestCase):
         self.assertEqual(star_intel_growth._parse_retry_after(None, "", 0), 10.0)
         self.assertEqual(star_intel_growth._parse_retry_after(None, "", 1), 20.0)
 
-    def test_groq_429_retries_with_retry_after_and_logs(self):
+    def test_circuit_breaker_on_429_and_503_skips_cooled_model_immediately(self):
         hdrs = Message()
-        hdrs["Retry-After"] = "12"
+        hdrs["Retry-After"] = "45"
         err_429 = urllib.error.HTTPError(
             "https://api.groq.com/openai/v1/chat/completions",
             429,
@@ -230,21 +237,82 @@ class TestCallLLMHardening(unittest.TestCase):
             hdrs,
             io.BytesIO(b'{"error": {"message": "Rate limit reached for model"}}'),
         )
-        ok_resp = mock.MagicMock()
-        ok_resp.__enter__.return_value.read.return_value = json.dumps(
+        ok_resp_1 = mock.MagicMock()
+        ok_resp_1.__enter__.return_value.read.return_value = json.dumps(
             {"choices": [{"message": {"content": '{"startup_name": "Aikido"}'}}]}
         ).encode("utf-8")
+        ok_resp_2 = mock.MagicMock()
+        ok_resp_2.__enter__.return_value.read.return_value = json.dumps(
+            {"choices": [{"message": {"content": '{"startup_name": "Endor Labs"}'}}]}
+        ).encode("utf-8")
+
+        attempted_models = []
+
+        def fake_urlopen(req, timeout=60):
+            body = json.loads(req.data.decode("utf-8"))
+            attempted_models.append(body["model"])
+            if body["model"] == "openai/gpt-oss-120b":
+                raise err_429
+            return ok_resp_1 if len(attempted_models) == 2 else ok_resp_2
 
         with (
             mock.patch.dict(os.environ, {"GROQ_API_KEY": "gsk_test", "GEMINI_API_KEY": "", "OPENROUTER_API_KEY": ""}, clear=False),
-            mock.patch.object(star_intel_growth, "fetch_active_groq_models", return_value=["llama-3.3-70b-versatile"]),
-            mock.patch.object(star_intel_growth.urllib.request, "urlopen", side_effect=[err_429, ok_resp]),
+            mock.patch.object(
+                star_intel_growth,
+                "fetch_active_groq_models",
+                return_value=["openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+            ),
+            mock.patch.object(star_intel_growth.urllib.request, "urlopen", side_effect=fake_urlopen),
+            mock.patch.object(star_intel_growth.time, "sleep") as mock_sleep,
+        ):
+            # First call: model 1 hits 429 -> cooled down for 45s (shorter Retry-After) & immediately routes to model 2
+            out1 = star_intel_growth.call_llm("sys", "user1")
+            # Second call: model 1 is still in cooldown -> skipped immediately without calling urlopen for model 1
+            out2 = star_intel_growth.call_llm("sys", "user2")
+
+        self.assertEqual(out1, {"startup_name": "Aikido"})
+        self.assertEqual(out2, {"startup_name": "Endor Labs"})
+        self.assertEqual(attempted_models, ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "qwen/qwen3.8-27b"])
+        mock_sleep.assert_not_called()
+        rem = star_intel_growth.get_model_cooldown_remaining("groq", "openai/gpt-oss-120b")
+        self.assertGreater(rem, 0.0)
+        self.assertLessEqual(rem, 45.0)
+
+    def test_circuit_breaker_503_defaults_to_300s_and_routes_to_gemini_fallback(self):
+        err_503 = urllib.error.HTTPError(
+            "https://api.groq.com/openai/v1/chat/completions",
+            503,
+            "Service Unavailable",
+            Message(),
+            io.BytesIO(b'{"error": {"message": "Model overloaded"}}'),
+        )
+        gemini_resp = mock.MagicMock()
+        gemini_resp.__enter__.return_value.read.return_value = json.dumps(
+            {"candidates": [{"content": {"parts": [{"text": '{"startup_name": "Infisical"}'}]}}]}
+        ).encode("utf-8")
+
+        with (
+            mock.patch.dict(
+                os.environ,
+                {
+                    "GROQ_API_KEY": "gsk_test",
+                    "GEMINI_API_KEY": "gem_test",
+                    "GEMINI_MODEL": "gemini-2.5-flash",
+                    "OPENROUTER_API_KEY": "",
+                },
+                clear=False,
+            ),
+            mock.patch.object(star_intel_growth, "fetch_active_groq_models", return_value=["openai/gpt-oss-120b"]),
+            mock.patch.object(star_intel_growth.urllib.request, "urlopen", side_effect=[err_503, gemini_resp]),
             mock.patch.object(star_intel_growth.time, "sleep") as mock_sleep,
         ):
             out = star_intel_growth.call_llm("sys", "user")
 
-        self.assertEqual(out, {"startup_name": "Aikido"})
-        mock_sleep.assert_called_once_with(12.0)
+        self.assertEqual(out, {"startup_name": "Infisical"})
+        mock_sleep.assert_not_called()
+        rem = star_intel_growth.get_model_cooldown_remaining("groq", "openai/gpt-oss-120b")
+        self.assertGreater(rem, 250.0)
+        self.assertLessEqual(rem, 300.0)
 
     def test_gemini_fallback_when_groq_exhausted(self):
         err_500 = urllib.error.HTTPError(
@@ -411,6 +479,224 @@ class TestJinaFallbackAndDirectHtmlExtraction(unittest.TestCase):
         self.assertEqual(
             [c.args[0] for c in mock_get.call_args_list],
             ["https://broken-example.invalid", "https://www.broken-example.invalid"],
+        )
+
+
+class TestAnalyzeDomainCacheAndSwitchFilter(unittest.TestCase):
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self._tmpdir.name, "cache_test.db")
+        self._env_patch = mock.patch.dict(
+            os.environ,
+            {
+                "SQLITE_DB_PATH": self.db_path,
+                "ADMIN_PASSWORD": "test-admin-secret-1234",
+            },
+        )
+        self._env_patch.start()
+        app.ensure_telemetry_tables(self.db_path)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), app.StarIntelHandler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self._env_patch.stop()
+        self._tmpdir.cleanup()
+
+    def _url(self, path: str) -> str:
+        return f"http://127.0.0.1:{self.port}{path}"
+
+    def _sample_llm_payload(self):
+        return {
+            "startup_name": "SigNoz",
+            "core_product_summary": "OpenTelemetry-native observability platform for engineering teams.",
+            "pricing_and_packaging_strategy": {
+                "current_or_inferred_model": "Usage-based transparent pricing",
+                "pricing_verification_status": "quote-only (verified on page)",
+                "pricing_source": "https://signoz.io/pricing",
+                "market_pricing_benchmark": "Seat + ingest tiers",
+                "recommended_pricing_wedge": "Predictable ingest pricing without hidden host fees",
+            },
+            "competitor_matrix": [
+                {
+                    "competitor_name": "Datadog",
+                    "competitor_domain": "datadoghq.com",
+                    "pricing_model_and_cost": "Quote-only / Contact Sales",
+                    "verification_status": "quote-only (verified on page)",
+                    "pricing_source": "https://datadoghq.com/pricing",
+                    "core_product_strength": "Broad APM ecosystem",
+                    "exploitable_product_gap": "Complex host and custom-metric billing surprises at renewal.",
+                    "sales_displacement_wedge": "Replace unpredictable Datadog invoices with transparent OpenTelemetry ingest.",
+                }
+            ],
+            "customer_prospects": [],
+            "growth_playbooks": [],
+            "red_team_cso_verdict": "Compete on predictable migration cost.",
+            "comparison_copy": {
+                "hero_headline": "Predictable observability without Datadog bill shock",
+                "hero_subheadline": "OpenTelemetry-native logs, metrics, and traces in one stack.",
+                "advantages": [],
+                "objection_handlers": [],
+            },
+        }
+
+    def test_analyze_24h_cache_hit_refresh_bypass_and_no_error_caching(self):
+        sample_leads = {
+            "leads": [
+                {
+                    "id": "sl_1",
+                    "competitor_targeted": "Datadog",
+                    "source_platform": "Reddit (r/stocks)",
+                    "thread_title": "Datadog ($DDOG) Q4 earnings call and Nasdaq stock price target",
+                    "snippet": "Bullish on DDOG share price after earnings beat.",
+                    "source_url": "https://www.reddit.com/r/stocks/comments/fake1/",
+                },
+                {
+                    "id": "sl_2",
+                    "competitor_targeted": "Datadog",
+                    "source_platform": "Reddit (r/devops)",
+                    "thread_title": "Migrating off Datadog due to brutal pricing renewal — SigNoz vs Grafana?",
+                    "snippet": "Our Datadog bill tripled this quarter and we need a cheaper OpenTelemetry replacement.",
+                    "source_url": "https://www.reddit.com/r/devops/comments/real1/",
+                },
+            ],
+            "cached": False,
+            "observed_count": 2,
+            "queries_executed": 1,
+            "scan_date": "2026-12-08",
+            "max_leads": 15,
+        }
+
+        with (
+            mock.patch.object(app, "init_db"),
+            mock.patch.object(
+                app,
+                "fetch_web_signal",
+                return_value="Title: SigNoz | Open Source Observability\nOpenTelemetry-native APM, logs, metrics, and traces.",
+            ),
+            mock.patch.object(app, "fetch_live_pricing_text", return_value=("Contact sales for enterprise plans.", True)),
+            mock.patch.object(
+                app,
+                "verify_domain_and_emails",
+                return_value={"domain": "signoz.io", "dns_live": True, "emails": ["hello@signoz.io"]},
+            ),
+            mock.patch.object(app, "find_switch_intent_leads", return_value=sample_leads),
+            mock.patch.object(app, "call_llm", return_value=self._sample_llm_payload()) as mock_llm,
+        ):
+            # 1. First request populates cache and filters out r/stocks noise
+            with urllib.request.urlopen(self._url("/api/analyze?url=https://www.SigNoz.io/pricing"), timeout=5) as r1:
+                self.assertEqual(r1.status, 200)
+                body1 = json.loads(r1.read().decode("utf-8"))
+            self.assertFalse(body1["cached"])
+            self.assertEqual(mock_llm.call_count, 1)
+            titles1 = [l.get("thread_title", "") for l in body1.get("switch_leads", [])]
+            self.assertEqual(len(titles1), 1)
+            self.assertIn("Migrating off Datadog", titles1[0])
+
+            # 2. Repeat request with normalized domain hits 24h cache with ZERO LLM calls
+            with urllib.request.urlopen(self._url("/api/analyze?url=signoz.io"), timeout=5) as r2:
+                self.assertEqual(r2.status, 200)
+                body2 = json.loads(r2.read().decode("utf-8"))
+            self.assertTrue(body2["cached"])
+            self.assertEqual(mock_llm.call_count, 1)
+
+            # 3. &refresh=1 bypasses cache and re-runs LLM
+            with urllib.request.urlopen(self._url("/api/analyze?url=signoz.io&refresh=1"), timeout=5) as r3:
+                self.assertEqual(r3.status, 200)
+                body3 = json.loads(r3.read().decode("utf-8"))
+            self.assertFalse(body3["cached"])
+            self.assertEqual(mock_llm.call_count, 2)
+
+        # 4. Failed / error responses must NOT be cached
+        with (
+            mock.patch.object(app, "init_db"),
+            mock.patch.object(
+                app,
+                "fetch_web_signal",
+                return_value="Title: Failing Co\nReal homepage text that passes the reachability check cleanly.",
+            ),
+            mock.patch.object(app, "fetch_live_pricing_text", return_value=("", False)),
+            mock.patch.object(
+                app,
+                "verify_domain_and_emails",
+                return_value={"domain": "errordemo.io", "dns_live": True, "emails": []},
+            ),
+            mock.patch.object(app, "call_llm", side_effect=RuntimeError("All active LLM models failed.")),
+            mock.patch.object(app.time, "sleep"),
+        ):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(self._url("/api/analyze?url=errordemo.io"), timeout=5)
+            self.assertEqual(ctx.exception.code, 500)
+
+        self.assertIsNone(app.get_cached_analysis("errordemo.io"))
+        # Explicitly verify set_cached_analysis refuses error dicts
+        app.set_cached_analysis("errordemo.io", {"error": "failed"})
+        self.assertIsNone(app.get_cached_analysis("errordemo.io"))
+
+    def test_switch_intent_filter_blocks_ipo_stock_earnings_and_hiring_noise(self):
+        threads = [
+            {
+                "id": "sl_ipo",
+                "source_platform": "Hacker News",
+                "thread_title": "Datadog IPO valuation and S-1 filing breakdown (NASDAQ: DDOG)",
+                "snippet": "Comparing market cap multiples ahead of going public.",
+            },
+            {
+                "id": "sl_stock",
+                "source_platform": "Reddit (r/wallstreetbets)",
+                "thread_title": "$DDOG stock price plunges 12% after Q3 earnings call miss",
+                "snippet": "Short-term put options and revenue guidance.",
+            },
+            {
+                "id": "sl_hiring",
+                "source_platform": "Hacker News",
+                "thread_title": "Ask HN: Who is hiring? Snyk (remote) hiring senior engineers",
+                "snippet": "Open roles across platform security and sales.",
+            },
+            {
+                "id": "sl_real_1",
+                "source_platform": "Reddit (r/devops)",
+                "thread_title": "Anyone switching from Datadog to SigNoz because of pricing hikes?",
+                "snippet": "Our custom metrics bill doubled at renewal and we want an OpenTelemetry alternative.",
+            },
+            {
+                "id": "sl_real_2",
+                "source_platform": "Hacker News",
+                "thread_title": "Migrating off HashiCorp Vault to Infisical — lessons learned",
+                "snippet": "Vault licensing changes pushed our team to evaluate modern secrets managers.",
+            },
+        ]
+        filtered = star_intel_growth.filter_switch_intent_threads(threads)
+        self.assertEqual([t["id"] for t in filtered], ["sl_real_1", "sl_real_2"])
+
+        # Also verify switch_leads.is_relevant_software_thread rejects non-ambiguous brand IPO/stock/hiring noise
+        self.assertFalse(
+            switch_leads.is_relevant_software_thread(
+                "Datadog ($DDOG) Q4 earnings call and stock price outlook",
+                "Analyst price target raised on Nasdaq.",
+                "Datadog",
+                "datadoghq.com",
+            )
+        )
+        self.assertFalse(
+            switch_leads.is_relevant_software_thread(
+                "Snyk is hiring Senior Backend Engineers (open roles)",
+                "Interview process and total compensation details.",
+                "Snyk",
+                "snyk.io",
+            )
+        )
+        self.assertTrue(
+            switch_leads.is_relevant_software_thread(
+                "Switching from Datadog to SigNoz — observability bill too high",
+                "Looking for an OpenTelemetry alternative with simpler pricing.",
+                "Datadog",
+                "datadoghq.com",
+            )
         )
 
 

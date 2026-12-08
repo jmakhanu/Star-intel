@@ -15,6 +15,7 @@ import csv
 import re
 import socket
 import sqlite3
+import threading
 import time
 import argparse
 import email.utils
@@ -298,6 +299,193 @@ MAX_USER_PROMPT_CHARS = int(os.getenv("LLM_MAX_USER_PROMPT_CHARS", "6500"))
 LLM_REQUEST_TIMEOUT_SEC = int(os.getenv("LLM_REQUEST_TIMEOUT_SEC", "60"))
 LLM_BACKOFF_SCHEDULE_SEC = (10.0, 20.0)
 _TRANSIENT_HTTP_CODES = {408, 429, 500, 502, 503, 504}
+_CIRCUIT_BREAKER_HTTP_CODES = {429, 503}
+MODEL_COOLDOWN_DEFAULT_SEC = float(os.getenv("LLM_MODEL_COOLDOWN_SEC", "300"))
+_MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
+_MODEL_COOLDOWN_LOCK = threading.Lock()
+
+
+def _model_cooldown_key(provider: str, model: str) -> str:
+    return f"{provider}:{model}"
+
+
+def clear_model_cooldowns() -> None:
+    """Clear the in-memory per-model circuit breaker map."""
+    with _MODEL_COOLDOWN_LOCK:
+        _MODEL_COOLDOWN_UNTIL.clear()
+
+
+def get_model_cooldown_remaining(provider: str, model: str, now_ts: float | None = None) -> float:
+    """Return remaining cooldown seconds for provider:model, or 0.0 if healthy."""
+    now = time.time() if now_ts is None else float(now_ts)
+    key = _model_cooldown_key(provider, model)
+    with _MODEL_COOLDOWN_LOCK:
+        until = _MODEL_COOLDOWN_UNTIL.get(key)
+        if until is None:
+            return 0.0
+        remaining = until - now
+        if remaining <= 0:
+            _MODEL_COOLDOWN_UNTIL.pop(key, None)
+            return 0.0
+        return remaining
+
+
+def _mark_model_cooldown(
+    provider: str,
+    model: str,
+    duration_sec: float = MODEL_COOLDOWN_DEFAULT_SEC,
+    now_ts: float | None = None,
+) -> float:
+    """Mark provider:model in cooldown for duration_sec (capped at MODEL_COOLDOWN_DEFAULT_SEC)."""
+    now = time.time() if now_ts is None else float(now_ts)
+    dur = min(max(float(duration_sec), 1.0), MODEL_COOLDOWN_DEFAULT_SEC)
+    key = _model_cooldown_key(provider, model)
+    with _MODEL_COOLDOWN_LOCK:
+        _MODEL_COOLDOWN_UNTIL[key] = now + dur
+    return dur
+
+
+def _parse_cooldown_duration(
+    headers,
+    error_text: str,
+    default_sec: float = MODEL_COOLDOWN_DEFAULT_SEC,
+) -> float:
+    """
+    Compute circuit-breaker cooldown for HTTP 429/503:
+    300s default, or parsed Retry-After duration if explicitly shorter.
+    Hard per-request OTPM/TPM size caps always take the full default cooldown.
+    """
+    low_msg = str(error_text or "").lower()
+    if "request too large" in low_msg or "exceed the enforced limit" in low_msg:
+        return default_sec
+    if headers:
+        raw_ra = headers.get("Retry-After")
+        if raw_ra:
+            ra_str = str(raw_ra).strip()
+            try:
+                val = float(ra_str)
+                if val > 0:
+                    return min(max(val, 1.0), default_sec)
+            except ValueError:
+                try:
+                    dt = email.utils.parsedate_to_datetime(ra_str)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    delta = (dt - datetime.now(timezone.utc)).total_seconds()
+                    if delta > 0:
+                        return min(max(delta, 1.0), default_sec)
+                except Exception:
+                    pass
+    if error_text:
+        m_sec = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*s", error_text, re.IGNORECASE)
+        if m_sec:
+            try:
+                val = float(m_sec.group(1))
+                if val > 0:
+                    return min(max(val, 1.0), default_sec)
+            except ValueError:
+                pass
+    return default_sec
+
+
+# ---------------------------------------------------------------------------
+# Switch-Intent Thread Non-Buyer Noise Filter (Stocks / IPO / Earnings / Jobs)
+# ---------------------------------------------------------------------------
+
+NON_BUYER_SUBREDDITS = {
+    "wallstreetbets", "stocks", "investing", "stockmarket", "options",
+    "securityanalysis", "pennystocks", "daytrading", "dividends",
+    "valueinvesting", "finance", "personalfinance", "financialindependence",
+    "algotrading", "cryptocurrency", "jobs", "forhire", "hiring",
+    "recruiting", "cscareerquestions", "careerguidance", "layoffs",
+    "techsalesjobs", "salescareers",
+}
+
+_STOCK_TICKER_RE = re.compile(r"(?:^|[\s(\[])\$[A-Z]{2,5}(?=$|[\s),.;:!?\]])")
+
+_NON_BUYER_NOISE_PATTERNS = [
+    # Stock price / IPO / exchange / investor chatter
+    re.compile(
+        r"\b(?:ipo|s-1\s+filing|s-1|going\s+public|went\s+public|public\s+offering|"
+        r"direct\s+listing|spac|nasdaq|nyse|s&p\s*500|stock\s+price|share\s+price|"
+        r"stock\s+symbol|stock\s+split|stock\s+ticker|ticker\s+symbol|market\s+cap|"
+        r"price\s+target|short\s+squeeze|put\s+options|call\s+options|"
+        r"bullish\s+on|bearish\s+on|buy\s+the\s+dip|dividend\s+yield|share\s+buyback)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\(\s*(?:nasdaq|nyse)\s*:\s*[a-z]{1,6}\s*\)", re.IGNORECASE),
+    # Earnings / SEC filings / quarterly financial results
+    re.compile(
+        r"\b(?:earnings\s+call|earnings\s+report|quarterly\s+earnings|"
+        r"q[1-4]\s+(?:20\d\d\s+)?(?:earnings|results|revenue|beat|miss|guidance)|"
+        r"fy\d{2,4}\s+(?:earnings|results|guidance)|fiscal\s+q[1-4]|"
+        r"eps\s+(?:beat|miss)|revenue\s+guidance|10-k\b|10-q\b|sec\s+filing|"
+        r"investor\s+day|shareholder\s+letter|wall\s+street\s+estimates?)\b",
+        re.IGNORECASE,
+    ),
+    # Hiring / recruiting / job postings / interviews / layoffs
+    re.compile(
+        r"\b(?:who\s+is\s+hiring|who\s+wants\s+to\s+be\s+hired|we\s+are\s+hiring|"
+        r"we're\s+hiring|now\s+hiring|is\s+hiring\s+(?:a|an|for|senior|staff|lead|software|remote)|"
+        r"job\s+openings?|job\s+postings?|open\s+roles?|apply\s+now|"
+        r"interview\s+(?:process|loop|prep|experience|questions)|technical\s+interview|"
+        r"onsite\s+interview|offer\s+negotiation|total\s+comp(?:ensation)?|tc\s+offer|"
+        r"resume\s+review|internship\s+at|layoffs?\s+at)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"^\s*\[?\s*hiring\s*\]?\s*[:\-]|^\s*ask\s+hn:\s+who\s+is\s+hiring", re.IGNORECASE),
+    re.compile(r"\(yc\s+[sw]\d{2}\)\s+is\s+hiring\b", re.IGNORECASE),
+]
+
+
+def is_non_buyer_switch_thread(
+    title: str,
+    body: str = "",
+    subreddit: str = "",
+    source_platform: str = "",
+) -> bool:
+    """
+    Returns True if a Reddit/HN thread is non-buyer noise (stock prices, IPO/Nasdaq chatter,
+    earnings calls, or hiring/job posts) rather than product/pricing/migration/switching pain.
+    """
+    sub = str(subreddit or "").strip().lower()
+    if not sub and source_platform:
+        m_sub = re.search(r"r/([a-zA-Z0-9_]+)", str(source_platform))
+        if m_sub:
+            sub = m_sub.group(1).lower()
+    if sub and sub in NON_BUYER_SUBREDDITS:
+        return True
+
+    title_s = str(title or "").strip()
+    body_s = str(body or "").strip()
+    combined = f"{title_s} {body_s}".strip()
+    if not combined:
+        return False
+
+    if _STOCK_TICKER_RE.search(combined):
+        return True
+    for pat in _NON_BUYER_NOISE_PATTERNS:
+        if pat.search(combined):
+            return True
+    return False
+
+
+def filter_switch_intent_threads(threads: list) -> list:
+    """Filter out stock/IPO/earnings/hiring noise from a list of switch-intent lead dicts."""
+    if not isinstance(threads, list):
+        return []
+    kept = []
+    for item in threads:
+        if not isinstance(item, dict):
+            continue
+        title = item.get("thread_title") or item.get("title") or ""
+        body = item.get("snippet") or item.get("body") or ""
+        subreddit = item.get("subreddit") or ""
+        source_platform = item.get("source_platform") or ""
+        if is_non_buyer_switch_thread(title, body, subreddit=subreddit, source_platform=source_platform):
+            continue
+        kept.append(item)
+    return kept
 
 
 def _trim_prompt_text(text: str, max_chars: int = MAX_USER_PROMPT_CHARS) -> str:
@@ -477,8 +665,20 @@ def _call_provider_with_retries(
     invoke_fn,
     failures: list,
 ) -> dict | None:
-    """Run provider models with structured error logging and 10s -> 20s / Retry-After backoff."""
+    """
+    Run provider models with:
+    - 5-minute per-model circuit breaker on HTTP 429/503 (or shorter parsed Retry-After),
+      skipping cooled-down models immediately with zero sleep.
+    - Structured error logging and 10s -> 20s backoff on other transient 5xx/timeouts.
+    """
     for model in models:
+        cooldown_rem = get_model_cooldown_remaining(provider, model)
+        if cooldown_rem > 0:
+            summary = f"{provider}/{model} skipped (circuit breaker cooldown {cooldown_rem:.0f}s remaining)"
+            failures.append(summary)
+            print(f"    [LLM Circuit Breaker] {summary}", flush=True)
+            continue
+
         for attempt in range(2):
             try:
                 parsed = invoke_fn(model)
@@ -500,15 +700,16 @@ def _call_provider_with_retries(
                 if e.code in (401, 403):
                     # Auth/permission failure applies to all models on this provider
                     return None
+                if e.code in _CIRCUIT_BREAKER_HTTP_CODES:
+                    cooldown_s = _parse_cooldown_duration(e.headers, err_msg, default_sec=MODEL_COOLDOWN_DEFAULT_SEC)
+                    applied_s = _mark_model_cooldown(provider, model, cooldown_s)
+                    print(
+                        f"    [LLM Circuit Breaker] provider={provider} model={model} status={e.code} "
+                        f"cooled down for {applied_s:.1f}s; routing immediately to next healthy model.",
+                        flush=True,
+                    )
+                    break
                 if e.code in _TRANSIENT_HTTP_CODES:
-                    # Groq returns 429 "Request too large" when a model's hard OTPM/TPM ceiling is smaller than the single request
-                    low_msg = err_msg.lower()
-                    if e.code == 429 and ("request too large" in low_msg or "exceed the enforced limit" in low_msg):
-                        print(
-                            f"    [LLM Skip] provider={provider} model={model} hard request/OTPM cap hit; moving to next model.",
-                            flush=True,
-                        )
-                        break
                     wait_s = _parse_retry_after(e.headers, err_msg, attempt)
                     next_action = "retrying same model" if attempt == 0 else "moving to next model"
                     print(

@@ -30,6 +30,8 @@ import urllib.request
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from star_intel_growth import is_non_buyer_switch_thread, filter_switch_intent_threads
+
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) StarIntelSwitchRadar/4.2"
 REDDIT_USER_AGENT = "python:star-intel-switch-radar:v4.2 (by /u/starintel_research)"
 
@@ -535,6 +537,8 @@ def is_relevant_software_thread(
     combined = f"{title or ''} {body or ''}".strip()
     if not combined:
         return False
+    if is_non_buyer_switch_thread(title, body, subreddit=subreddit):
+        return False
     tl = combined.lower()
 
     if not _mentions_competitor(combined, comp_name, comp_domain):
@@ -750,6 +754,8 @@ def _is_relevant_category_thread(
     """Validates category-level switch-intent threads (must show real buyer/pain intent + category relevance)."""
     combined = f"{title or ''} {body or ''}".strip()
     if not combined or len(combined) < 25:
+        return False
+    if is_non_buyer_switch_thread(title, body, subreddit=subreddit):
         return False
     tl = combined.lower()
     title_l = (title or "").lower()
@@ -1879,6 +1885,9 @@ def find_switch_intent_leads(
         item["is_stale"] = is_stale
         item["recency_label"] = recency_label
         deduped.append(item)
+
+    # Filter out any non-buyer noise (stock/IPO/earnings/hiring) before selecting top leads
+    deduped = filter_switch_intent_threads(deduped)
 
     # Drop threads older than 12 months unless ZERO recent threads exist
     fresh_pool = [it for it in deduped if not it.get("is_stale")]
