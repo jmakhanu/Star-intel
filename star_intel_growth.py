@@ -752,12 +752,13 @@ def _call_provider_with_retries(
 
 def call_llm(system_prompt: str, user_prompt: str) -> dict:
     groq_key = (os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip()
+    nvidia_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
     gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
     openrouter_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
 
-    if not any((groq_key, gemini_key, openrouter_key)):
+    if not any((groq_key, nvidia_key, gemini_key, openrouter_key)):
         raise RuntimeError(
-            "Missing LLM API key: set GROQ_API_KEY (or fallback GEMINI_API_KEY / OPENROUTER_API_KEY)."
+            "Missing LLM API key: set GROQ_API_KEY (or fallback NVIDIA_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY)."
         )
 
     capped_user_prompt = _trim_prompt_text(user_prompt, MAX_USER_PROMPT_CHARS)
@@ -788,7 +789,31 @@ def call_llm(system_prompt: str, user_prompt: str) -> dict:
         if res is not None:
             return res
 
-    # 2. Optional fallback: Google Gemini
+    # 2. Optional fallback: NVIDIA NIM / Build (OpenAI-compatible)
+    if nvidia_key:
+        raw_nvidia_models = (
+            os.getenv("NVIDIA_MODELS")
+            or os.getenv("NVIDIA_MODEL")
+            or "meta/llama-3.3-70b-instruct,nvidia/llama-3.1-nemotron-70b-instruct"
+        )
+        nvidia_models = [m.strip() for m in raw_nvidia_models.split(",") if m.strip()]
+        res = _call_provider_with_retries(
+            provider="nvidia",
+            models=nvidia_models,
+            invoke_fn=lambda m: _invoke_openai_compatible(
+                provider="nvidia",
+                endpoint="https://integrate.api.nvidia.com/v1/chat/completions",
+                api_key=nvidia_key,
+                model=m,
+                system_prompt=system_prompt,
+                user_prompt=capped_user_prompt,
+            ),
+            failures=failures,
+        )
+        if res is not None:
+            return res
+
+    # 3. Optional fallback: Google Gemini
     if gemini_key:
         raw_gemini_models = os.getenv("GEMINI_MODELS") or os.getenv("GEMINI_MODEL") or "gemini-2.5-flash,gemini-2.0-flash"
         gemini_models = [m.strip() for m in raw_gemini_models.split(",") if m.strip()]
