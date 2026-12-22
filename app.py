@@ -73,13 +73,18 @@ def get_checkout_monthly_url() -> str:
     return ""
 
 
+def get_checkout_whop_url() -> str:
+    val = os.getenv("WHOP_CHECKOUT_URL", "").strip()
+    return val if _is_valid_http_url(val) else ""
+
+
 def _build_receipt_mailto() -> str:
     email = get_contact_email()
     su = urllib.parse.quote("Star Intel PayPal Receipt — License Key Delivery")
     body = urllib.parse.quote(
         "Hi,\n\nI just completed my Star Intel PayPal checkout. Here is my PayPal receipt / transaction ID and startup domain:\n\n"
         "PayPal Transaction ID / Email: \n"
-        "Plan (Founder Pass $19 or Growth Radar $29/mo): \n"
+        "Plan: Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time): \n"
         "Startup Domain: \n\nThanks!"
     )
     return f"mailto:{email}?subject={su}&body={body}"
@@ -114,13 +119,13 @@ def _build_fallback_mailto(plan_label: str) -> str:
 def _build_dfy_mailto(domain: str = "") -> str:
     email = get_contact_email()
     dom_suffix = f" — {domain}" if domain else ""
-    su = urllib.parse.quote(f"Star Intel DFY Competitor Wedge Pack ($400 • 48h){dom_suffix}")
+    su = urllib.parse.quote(f"Star Intel Verified Competitor Teardown + 15 Live Switching Leads ($49 one-time){dom_suffix}")
     body = urllib.parse.quote(
-        "Hi,\n\nI'd like to book the $400 Done-For-You Competitor Wedge Pack (48h Delivery).\n\n"
+        "Hi,\n\nI'd like to purchase the Verified Competitor Teardown + 15 Live Switching Leads for $49 USD, one-time (no subscription).\n\n"
         f"Startup Domain: {domain}\n"
         "Top 2-4 Competitors (optional): \n"
         "Target ICP / Buyer Role: \n\n"
-        "Please send the kickoff details & invoice. Thanks!"
+        "Please send the kickoff details. Thanks!"
     )
     return f"mailto:{email}?subject={su}&body={body}"
 
@@ -237,7 +242,7 @@ def sync_env_license_keys(db_file: str | None = None) -> int:
             continue
         parts = [p.strip() for p in token.split(":")]
         k_val = parts[0] if len(parts) >= 1 else ""
-        k_plan = parts[1] if len(parts) >= 2 and parts[1] else "Founder Pass"
+        k_plan = parts[1] if len(parts) >= 2 and parts[1] else "Verified Competitor Teardown + 15 Live Switching Leads"
         k_email = parts[2].lower() if len(parts) >= 3 and parts[2] else ""
         if not k_val:
             continue
@@ -327,7 +332,7 @@ def ensure_telemetry_tables(db_file: str | None = None):
     c.execute(
         """CREATE TABLE IF NOT EXISTS license_keys (
             license_key TEXT PRIMARY KEY,
-            plan TEXT NOT NULL DEFAULT 'Founder Pass',
+            plan TEXT NOT NULL DEFAULT 'Verified Competitor Teardown + 15 Live Switching Leads',
             status TEXT NOT NULL DEFAULT 'active',
             owner_email TEXT DEFAULT '',
             max_activations INTEGER DEFAULT 10,
@@ -665,8 +670,8 @@ def create_dfy_request(
     clean_pkg = str(package or "").strip()
     if "750" in clean_pkg or "retainer" in clean_pkg.lower():
         clean_pkg = "$750/mo Retainer"
-    elif not clean_pkg or "400" in clean_pkg or "dfy" in clean_pkg.lower():
-        clean_pkg = "$400 DFY Pack (48h)"
+    elif not clean_pkg or "49" in clean_pkg or "dfy" in clean_pkg.lower() or "teardown" in clean_pkg.lower():
+        clean_pkg = "Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)"
     else:
         clean_pkg = clean_pkg[:120]
 
@@ -769,13 +774,13 @@ def _probe_direct_http_homepage(domain: str, timeout: float = 12.0) -> tuple[str
 
 
 def create_license_key(
-    plan: str = "Founder Pass",
+    plan: str = "Verified Competitor Teardown + 15 Live Switching Leads",
     owner_email: str = "",
     custom_key: str = "",
     max_activations: int = 10,
 ) -> str:
     ensure_telemetry_tables()
-    prefix = "GR" if "growth" in (plan or "").lower() else "FP"
+    prefix = "GR" if "growth" in (plan or "").lower() else "VT"
     key = (
         custom_key.strip()
         if custom_key and custom_key.strip()
@@ -787,7 +792,7 @@ def create_license_key(
         """INSERT OR REPLACE INTO license_keys
            (license_key, plan, status, owner_email, max_activations, activations, source, created_at)
            VALUES (?, ?, 'active', ?, ?, 0, 'admin', ?)""",
-        (key, plan or "Founder Pass", (owner_email or "").strip().lower(), int(max_activations), now),
+        (key, plan or "Verified Competitor Teardown + 15 Live Switching Leads", (owner_email or "").strip().lower(), int(max_activations), now),
     )
     conn.commit()
     conn.close()
@@ -836,8 +841,7 @@ def validate_lemonsqueezy_response(
         if allowed_products and actual_product not in allowed_products:
             return None
 
-    variant = str(meta.get("variant_name") or meta.get("product_name") or "Founder Pass")
-    plan = "Growth Radar" if ("growth" in variant.lower() or "month" in variant.lower()) else "Founder Pass"
+    plan = "Verified Competitor Teardown + 15 Live Switching Leads"
     email = str(meta.get("customer_email") or "").strip().lower()
     return {
         "license_key": license_key,
@@ -1153,7 +1157,7 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
                     "verification_status": c.get("verification_status", "unverified"),
                     "pricing_source": "",
                     "check_date": c.get("check_date") or gated.get("check_date", ""),
-                    "core_product_strength": "Book the Done-For-You Competitor Wedge Pack ($400) or enter your client access key to reveal full product breakdown.",
+                    "core_product_strength": "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to reveal the full product breakdown.",
                     "exploitable_product_gap": "Unlock with your DFY pack or client access key to expose verified competitive blind spots and buyer friction.",
                     "sales_displacement_wedge": "Unlock with your DFY pack or client access key to reveal displacement talk tracks and trap-setting questions.",
                 }
@@ -1164,7 +1168,7 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
     if isinstance(p_strat, dict):
         p_strat["market_pricing_benchmark_locked"] = True
         p_strat["market_pricing_benchmark"] = (
-            "Book the Done-For-You Competitor Wedge Pack ($400) or enter your client access key to view the full category pricing benchmark."
+            "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to view the full category pricing benchmark."
         )
 
     full_leads = gated.get("switch_leads") or []
@@ -1176,9 +1180,9 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
             item = dict(lead)
             item["locked"] = False
             item["outreach_pack_locked"] = True
-            item["dm_draft"] = "Book the Done-For-You Pack ($400) or enter your client access key to reveal the Direct Message draft."
+            item["dm_draft"] = "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to reveal the Direct Message draft."
             item["cold_email_subject"] = "Locked — Client access required to view cold email subject"
-            item["cold_email_body"] = "Book the Done-For-You Pack ($400) or enter your client access key to reveal the 3-sentence cold email pitch."
+            item["cold_email_body"] = "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to reveal the 3-sentence cold email pitch."
             teaser_leads.append(item)
         else:
             teaser_leads.append(
@@ -1213,11 +1217,11 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
     gated["comparison_copy"] = {
         "locked": True,
         "hero_headline": f"Why teams switch from {top_rival_name} to {startup_label}",
-        "hero_subheadline": "Book the Done-For-You Competitor Wedge Pack ($400) or enter your client access key to reveal your ready-to-paste Us vs. Them hero block, 3 observed-gap advantages & top 3 buyer objection handlers.",
+        "hero_subheadline": "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to reveal your ready-to-paste Us vs. Them hero block, 3 observed-gap advantages & top 3 buyer objection handlers.",
         "advantages": [
             {
                 "title": f"Solve {top_rival_name}'s observed workflow friction",
-                "detail": "Book the Done-For-You Pack ($400) or enter your client access key to copy the full gap-grounded positioning point.",
+                "detail": "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to copy the full gap-grounded positioning point.",
                 "grounded_competitor": top_rival_name,
             },
             {
@@ -1234,15 +1238,15 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
         "objection_handlers": [
             {
                 "objection": f"\"We already run on {top_rival_name} — why switch now?\"",
-                "response": "Book the Done-For-You Pack ($400) or enter your client access key to copy all 3 grounded buyer objection handlers.",
+                "response": "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to copy all 3 grounded buyer objection handlers.",
             },
             {
                 "objection": "\"How does your pricing compare to category incumbents?\"",
-                "response": "Book the Done-For-You Pack ($400) or enter your client access key to copy all 3 grounded buyer objection handlers.",
+                "response": "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to copy all 3 grounded buyer objection handlers.",
             },
             {
                 "objection": "\"Can your team support our core workflow cleanly?\"",
-                "response": "Book the Done-For-You Pack ($400) or enter your client access key to copy all 3 grounded buyer objection handlers.",
+                "response": "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to copy all 3 grounded buyer objection handlers.",
             },
         ],
         "provenance_note": "Locked preview — full copy grounded strictly in observed competitor gaps unlocks with your DFY pack or client access key.",
@@ -1269,7 +1273,7 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
                     "check_date": p.get("check_date") or gated.get("check_date", ""),
                     "buying_trigger": "Unlock to view verified buying trigger and personalized founder email.",
                     "email_subject": "Locked outbound subject",
-                    "email_body": "Book the Done-For-You Pack ($400) or enter your client access key to access all target buyer emails.",
+                    "email_body": "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to access all target buyer emails.",
                 }
             )
     gated["customer_prospects"] = teaser_prospects
@@ -1279,14 +1283,14 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
         {
             "locked": True,
             "growth_channel": pl.get("growth_channel", "Growth Channel") if isinstance(pl, dict) else "Growth Channel",
-            "tactical_action": "Book the Done-For-You Pack ($400) or enter your client access key to reveal this tactical growth playbook.",
+            "tactical_action": "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to reveal this tactical growth playbook.",
             "expected_roi": "Locked",
         }
         for pl in full_plays
     ]
     gated["red_team_cso_verdict_locked"] = True
     gated["red_team_cso_verdict"] = (
-        "Book the Done-For-You Pack ($400) or enter your client access key to read the Red-Team Chief Strategy Officer verdict."
+        "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to read the Red-Team Chief Strategy Officer verdict."
     )
 
     gated["teaser_summary"] = {
@@ -1302,7 +1306,7 @@ def apply_teaser_gate(full_data: dict, scan_id: str) -> dict:
 
 def format_unlocked_payload(full_data: dict, scan_id: str, plan: str) -> dict:
     out = copy.deepcopy(full_data)
-    eff_plan = plan or "Founder Pass"
+    eff_plan = plan or "Verified Competitor Teardown + 15 Live Switching Leads"
     out["unlocked"] = True
     out["plan"] = eff_plan
     out["scan_id"] = scan_id
@@ -1452,14 +1456,17 @@ class StarIntelHandler(BaseHTTPRequestHandler):
 
         checkout_cfg = {
             "contactEmail": contact_email,
+            "paypalOnetimeUrl": get_checkout_onetime_url(),
+            "whopCheckoutUrl": get_checkout_whop_url(),
         }
+        checkout_cfg_json = json.dumps(checkout_cfg).replace("<", "\\u003c")
 
         replacements = {
             "{{ANALYTICS_SCRIPT}}": get_analytics_tag(),
             "{{CONTACT_EMAIL}}": html.escape(contact_email),
             "{{DFY_MAILTO_HREF}}": html.escape(dfy_href, quote=True),
             "{{RETAINER_MAILTO_HREF}}": html.escape(retainer_href, quote=True),
-            "__CHECKOUT_CONFIG_JSON__": json.dumps(checkout_cfg),
+            "__CHECKOUT_CONFIG_JSON__": checkout_cfg_json,
         }
         for k, v in replacements.items():
             tpl = tpl.replace(k, v)
@@ -1507,7 +1514,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             email = str(body.get("email") or "").strip().lower()
             domain = str(body.get("domain") or "").strip()
-            package = str(body.get("package") or "$400 DFY Pack (48h)").strip()
+            package = str(body.get("package") or "Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)").strip()
             notes = str(body.get("notes") or "").strip()
             scan_id = str(body.get("scan_id") or "").strip()
             ip_addr = self.headers.get("X-Forwarded-For", self.client_address[0])
@@ -1564,7 +1571,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             if not ok:
                 self.send_json({"error": err_msg}, st_code)
                 return
-            plan = str(body.get("plan") or "Founder Pass").strip()
+            plan = str(body.get("plan") or "Verified Competitor Teardown + 15 Live Switching Leads").strip()
             owner_email = str(body.get("email") or "").strip()
             custom_key = str(body.get("custom_key") or "").strip()
             new_key = create_license_key(plan=plan, owner_email=owner_email, custom_key=custom_key)
@@ -1801,7 +1808,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             if not lic and not client_unlocked:
                 self.send_json(
                     {
-                        "error": "Client access required: book a Done-For-You Competitor Wedge Pack ($400) or provide a valid client access key to export leads CSV."
+                        "error": "Client access required: get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or provide a valid client access key to export leads CSV."
                     },
                     403,
                 )
@@ -1916,6 +1923,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                     scan_id=scan_id,
                     onetime_url=get_checkout_onetime_url(),
                     monthly_url=get_checkout_monthly_url(),
+                    whop_url=get_checkout_whop_url(),
                     contact_email=get_contact_email(),
                 )
                 self.send_response(403)
@@ -2197,7 +2205,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
 
             created_key = qs.get("created", [""])[0].strip()
             if created_key:
-                created_plan = qs.get("plan", ["Founder Pass"])[0].strip() or "Founder Pass"
+                created_plan = qs.get("plan", ["Verified Competitor Teardown + 15 Live Switching Leads"])[0].strip() or "Verified Competitor Teardown + 15 Live Switching Leads"
                 created_buyer = qs.get("buyer", [""])[0].strip()
                 env_entry = (
                     f"{created_key}:{created_plan}:{created_buyer}"
@@ -2461,7 +2469,7 @@ class StarIntelHandler(BaseHTTPRequestHandler):
                 <div class="stat-card emerald">
                   <div class="stat-lbl" style="color:#065F46;">DFY Pack Requests</div>
                   <div class="stat-val" style="color:#059669;">{total_dfy_requests}</div>
-                  <div class="stat-sub">Inbound $400 / $750 leads</div>
+                  <div class="stat-sub">Inbound $49 one-time / $750 monthly leads</div>
                 </div>
                 <div class="stat-card">
                   <div class="stat-lbl">Saved Scans</div>
@@ -2505,9 +2513,8 @@ class StarIntelHandler(BaseHTTPRequestHandler):
             <form class="mint-form" method="POST" action="/admin/keys" data-admin-ajax="1" data-busy-label="Generating...">
               <input type="hidden" name="password" value="{html.escape(auth_tok, quote=True)}" />
               <select name="plan">
-                <option value="Founder Pass">Founder Pass ($19 one-time)</option>
-                <option value="Growth Radar">Growth Radar ($29/mo)</option>
-                <option value="DFY Client Pack">DFY Client Pack ($400)</option>
+                <option value="Verified Competitor Teardown + 15 Live Switching Leads">Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)</option>
+                <option value="DFY Client Pack">DFY Client Pack</option>
               </select>
               <input type="email" name="email" placeholder="Buyer email (optional)" />
               <input type="text" name="custom_key" placeholder="Custom key (blank = auto)" />

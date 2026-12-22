@@ -1117,6 +1117,7 @@ def render_battlecard_locked_html(
     scan_id: str,
     onetime_url: str = "",
     monthly_url: str = "",
+    whop_url: str = "",
     contact_email: str = "jmakhanuh@gmail.com",
 ) -> str:
     import urllib.parse
@@ -1126,10 +1127,10 @@ def render_battlecard_locked_html(
     email = (contact_email or "jmakhanuh@gmail.com").strip()
     dom_suffix = f" — {raw_domain}" if raw_domain else ""
 
-    dfy_href = (
+    dfy_href = onetime_url or (
         f"mailto:{email}"
-        f"?subject={urllib.parse.quote(f'Star Intel DFY Competitor Wedge Pack ($400 • 48h){dom_suffix}')}"
-        f"&body={urllib.parse.quote(f'Hi,\n\nI would like to book the $400 Done-For-You Competitor Wedge Pack (48h Delivery) for {raw_domain or startup}.\n\nStartup Domain: {raw_domain}\nTop 2-4 Competitors (optional): \nTarget ICP / Buyer Role: \n\nPlease send kickoff details & invoice. Thanks!')}"
+        f"?subject={urllib.parse.quote(f'Star Intel Verified Competitor Teardown + 15 Live Switching Leads ($49 one-time){dom_suffix}')}"
+        f"&body={urllib.parse.quote(f'Hi,\n\nI would like to purchase the Verified Competitor Teardown + 15 Live Switching Leads for $49 USD, one-time (no subscription).\n\nStartup Domain: {raw_domain}\nTop 2-4 Competitors (optional): \nTarget ICP / Buyer Role: \n\nPlease send kickoff details. Thanks!')}"
     )
     retainer_href = (
         f"mailto:{email}"
@@ -1137,7 +1138,16 @@ def render_battlecard_locked_html(
         f"&body={urllib.parse.quote(f'Hi,\n\nI would like to book the $750/month Switch Radar Retainer for {raw_domain or startup}.\n\nStartup Domain: {raw_domain}\nTop Competitors to Monitor: \nTarget ICP / Buyer Role: \n\nPlease send kickoff details & next steps. Thanks!')}"
     )
 
-    dfy_cta = f'<a class="plan-btn" href="{_esc(dfy_href)}" onclick="trackCheckoutClick(\'DFY Competitor Wedge Pack $400\')">✉️ Request $400 DFY Pack (48h) →</a>'
+    dfy_cta = (
+        f'<a class="plan-btn" href="{_esc(dfy_href)}" onclick="trackCheckoutClick(\'Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)\', {{payment_provider: \'PayPal\'}})">Pay $49 USD one-time with PayPal →</a>'
+        if onetime_url
+        else f'<a class="plan-btn" href="{_esc(dfy_href)}" onclick="trackCheckoutClick(\'Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)\')">Request $49 one-time checkout details →</a>'
+    )
+    whop_cta = (
+        f'<a class="plan-btn" style="margin-top:8px;background:#111827;" href="{_esc(whop_url)}" onclick="trackCheckoutClick(\'Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)\', {{payment_provider: \'Whop\'}})">Pay with Whop →</a>'
+        if whop_url
+        else ""
+    )
     retainer_cta = f'<a class="plan-btn" href="{_esc(retainer_href)}" onclick="trackCheckoutClick(\'Monthly Switch Radar Retainer $750/mo\')">✉️ Book Retainer ($750/mo) →</a>'
 
     analytics_tag = get_analytics_tag()
@@ -1247,17 +1257,18 @@ def render_battlecard_locked_html(
     <span class="tag mono">LOCKED SALES BATTLECARD • #{_esc(scan_id)}</span>
     <h1>Get {startup}'s 1-Page Executive Battlecard</h1>
     <p>
-      The full 4-competitor <strong>Us vs. Them</strong> print-ready PDF battlecard, <strong>"Why We Beat Them"</strong> landing comparison rewrite &amp; objection handlers, and 30 verified Switch-Intent Buyer Leads (with 3-angle Public Reply, DM &amp; Cold Email outreach CSV) for <code>{domain}</code> are included in our Done-For-You packs or unlocked with a client access key.
+      The 4-competitor <strong>Us vs. Them</strong> verified teardown, comparison rewrite, client-ready PDF battlecard, and 15 live Switching Leads with source links for <code>{domain}</code> are included in the $49 USD one-time purchase (no subscription) or unlocked with a client access key.
     </p>
 
     <div class="plan-grid">
       <div class="plan-box featured">
         <div>
-          <div class="mono" style="font-size:11px;font-weight:700;color:#059669;">★ MOST POPULAR • 48H DELIVERY</div>
-          <div style="font-size:18px;font-weight:800;margin:4px 0;">DFY Wedge Pack · $400</div>
-          <div style="font-size:12px;color:#4B5563;">4-rival verified teardown, client-ready PDF battlecard, landing comparison rewrite &amp; 30 verified switch-intent leads CSV.</div>
+          <div class="mono" style="font-size:11px;font-weight:700;color:#059669;">ONE-TIME PURCHASE • NO SUBSCRIPTION</div>
+          <div style="font-size:18px;font-weight:800;margin:4px 0;">Verified Competitor Teardown + 15 Live Switching Leads · $49 USD</div>
+          <div style="font-size:12px;color:#4B5563;">4-rival source-linked teardown, client-ready PDF battlecard, comparison rewrite and 15 verified switching leads with outreach CSV.</div>
         </div>
         {dfy_cta}
+        {whop_cta}
       </div>
       <div class="plan-box">
         <div>

@@ -27,3 +27,9 @@ Star Intel is an autonomous B2B Competitive Intelligence and Go-To-Market (AutoG
 - **Backend:** Zero-dependency concurrent Python (`ThreadingHTTPServer` + `ThreadPoolExecutor` parallel recon + SQLite telemetry & caching)
 - **Frontend:** Executive Studio Light UI (Vanilla ES6 + CSS Grid, zero-bundle latency)
 - **Deployment:** Render Cloud (`render.yaml`)
+
+## Pricing & Checkout
+
+The **Verified Competitor Teardown + 15 Live Switching Leads** is **$49 USD one-time** with no subscription. PayPal is the primary checkout provider; set `PAYPAL_ONETIME_URL` to its checkout URL. A secondary Whop option can be enabled by setting `WHOP_CHECKOUT_URL`. If checkout URLs are not configured, the site falls back to a request form.
+
+The optional Monthly Switch Radar Retainer is a separate ongoing service and is not required for the teardown purchase.

@@ -1165,7 +1165,7 @@
         <button type="button" id="navUserBtn" class="user-pill" onclick="openAuthModal('login')">🔐 Sign In</button>
         <button type="button" id="navLogoutBtn" class="user-pill" style="display:none;color:var(--rose);" onclick="logoutUser()">Log Out</button>
         <button type="button" id="navUnlockBtn" class="btn-pilot-primary" onclick="openNavDfyAction()">
-          Get DFY Pack ($400) →
+          Get the $49 Teardown →
         </button>
       </div>
     </nav>
@@ -1254,11 +1254,11 @@
 
         <div class="preview-lead-box">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
-            <strong style="font-size:12.5px;color:var(--obsidian);">⚡ Done-For-You Competitor Wedge Pack ($400 • 48h)</strong>
-            <button type="button" class="pill-btn" onclick="openUnlockModal('hero')">Book Pack / Enter Key</button>
+            <strong style="font-size:12.5px;color:var(--obsidian);">⚡ Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)</strong>
+            <button type="button" class="pill-btn" onclick="openUnlockModal('hero')">Get Teardown / Enter Key</button>
           </div>
           <div class="mono" style="font-size:11px;color:var(--text-secondary);background:var(--bg);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
-            Full 4-rival verified teardown, "Why We Beat Them" landing comparison rewrite, 30 verified switch-intent leads + 3-angle outreach CSV &amp; client-ready PDF battlecard—delivered in 48 hours.
+            Hand-verified 4-rival teardown, comparison rewrite, PDF battlecard, 15 live switching leads &amp; 3-angle outreach—$49 USD one-time, no subscription.
           </div>
         </div>
       </div>
@@ -1295,10 +1295,10 @@
     <div style="margin-bottom:18px;">
       <div class="benefit-tag mono" style="margin-bottom:6px;">B2B COMPETITIVE INTELLIGENCE • DONE-FOR-YOU TEARDOWNS</div>
       <h2 style="margin:4px 0 6px;font-size:26px;letter-spacing:-0.02em;color:var(--obsidian);">
-        Start with a Live Preview Scan — Upgrade to a 48h Done-For-You Pack
+        Start with a Free Preview — Get the $49 One-Time Teardown
       </h2>
       <p style="margin:0;color:var(--text-secondary);font-size:14.5px;max-width:780px;">
-        Inspect Competitor #1, 1 verified pricing gap, and 2 live switch-intent threads with zero login. When you are ready to displace rivals, book a hand-verified 48h Competitor Wedge Pack or ongoing Monthly Switch Radar Retainer.
+        Inspect Competitor #1, 1 verified pricing gap, and 2 live switch-intent threads with zero login. Get the Verified Competitor Teardown + 15 Live Switching Leads for $49 USD once, or choose the separate ongoing Monthly Switch Radar Retainer.
       </p>
     </div>
 
@@ -1321,18 +1321,18 @@
 
       <div class="tier-card dfy" id="dfyPackCard">
         <div>
-          <span class="tier-badge mono">★ MOST POPULAR • 48H DELIVERY</span>
-          <h3 style="margin:0;font-size:19px;color:#FFFFFF;">Done-For-You Competitor Wedge Pack</h3>
-          <div class="tier-price-row" style="color:#FFFFFF;">$400 <span class="tier-price-unit">one-time · 48h delivery</span></div>
-          <p class="tier-sub">Hand-verified executive competitive teardown &amp; ready-to-launch switch campaign delivered in 48 hours.</p>
+          <span class="tier-badge mono">★ ONE-TIME PURCHASE • NO SUBSCRIPTION</span>
+          <h3 style="margin:0;font-size:19px;color:#FFFFFF;">Verified Competitor Teardown + 15 Live Switching Leads</h3>
+          <div class="tier-price-row" style="color:#FFFFFF;">$49 <span class="tier-price-unit">USD one-time</span></div>
+          <p class="tier-sub">A hand-verified executive teardown and ready-to-launch switching campaign, delivered as a single purchase.</p>
           <ul class="tier-list">
-            <li><strong>4-rival verified pricing gap teardown</strong> (source-linked &amp; audited)</li>
-            <li><strong>Client-ready PDF battlecard</strong> (clean executive layout)</li>
-            <li><strong>"Why We Beat Them" landing comparison rewrite</strong> (hero, gaps &amp; objections)</li>
-            <li><strong>30 verified switch-intent leads</strong> + 3-angle outreach CSV (Reply, DM &amp; Cold Email)</li>
+            <li><strong>4-rival verified pricing-gap teardown</strong> (source-linked &amp; audited)</li>
+            <li><strong>Client-ready PDF battlecard</strong> and "Why We Beat Them" landing comparison rewrite</li>
+            <li><strong>15 verified live switching leads</strong> + 3-angle outreach CSV</li>
           </ul>
         </div>
-        <button type="button" id="dfyRequestLink" class="tier-cta-btn tier-cta-dfy" onclick="openRequestPackModal('$400 DFY Pack (48h)')">Request $400 DFY Pack (48h Delivery) →</button>
+        <button type="button" id="dfyRequestLink" class="tier-cta-btn tier-cta-dfy" onclick="startTeardownCheckout('paypal')">Request $49 one-time checkout link →</button>
+        <button type="button" class="tier-cta-btn tier-cta-dark" data-whop-checkout onclick="startTeardownCheckout('whop')">Pay with Whop →</button>
       </div>
 
       <div class="tier-card featured" id="retainerPackCard">
@@ -1370,28 +1370,29 @@
         </form>
       </div>
 
-      <h1 id="unlockModalTitle" class="dialog-title">Get Your Full 4-Rival Teardown &amp; 30 Verified Switch Leads</h1>
+      <h1 id="unlockModalTitle" class="dialog-title">Verified Competitor Teardown + 15 Live Switching Leads</h1>
       <p style="margin:0 0 14px;font-size:13.5px;color:var(--text-secondary);" id="unlockModalSub">
-        Book our 48-hour Done-For-You Competitor Wedge Pack to receive the complete executive teardown, landing rewrite, PDF battlecard &amp; 30 verified switch-intent leads—or unlock immediately with your client access key below.
+        Get the Verified Competitor Teardown + 15 Live Switching Leads for $49 USD one-time, with no subscription—or unlock immediately with your client access key below.
       </p>
 
       <div style="background:var(--obsidian);color:#FFFFFF;border-radius:14px;padding:18px;margin-bottom:12px;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
           <div>
-            <span class="mono" style="display:inline-block;font-size:10px;font-weight:700;color:#6EE7B7;background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.45);padding:2px 8px;border-radius:99px;letter-spacing:0.6px;">★ MOST POPULAR • 48H DELIVERY</span>
-            <div style="font-weight:800;font-size:17px;margin-top:6px;">Done-For-You Competitor Wedge Pack</div>
+            <span class="mono" style="display:inline-block;font-size:10px;font-weight:700;color:#6EE7B7;background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.45);padding:2px 8px;border-radius:99px;letter-spacing:0.6px;">★ ONE-TIME PURCHASE • NO SUBSCRIPTION</span>
+            <div style="font-weight:800;font-size:17px;margin-top:6px;">Verified Competitor Teardown + 15 Live Switching Leads</div>
           </div>
           <div style="text-align:right;">
-            <div style="font-size:24px;font-weight:800;line-height:1.1;">$400</div>
-            <div class="mono" style="font-size:10.5px;color:#9CA3AF;">one-time · 48h</div>
+            <div style="font-size:24px;font-weight:800;line-height:1.1;">$49 USD</div>
+            <div class="mono" style="font-size:10.5px;color:#9CA3AF;">one-time · no subscription</div>
           </div>
         </div>
         <ul style="margin:0 0 14px;padding-left:18px;font-size:12.5px;color:#E5E7EB;line-height:1.55;">
-          <li>4-rival verified pricing gap teardown (source-linked &amp; audited)</li>
-          <li>Client-ready 1-page PDF battlecard &amp; "Why We Beat Them" landing rewrite</li>
-          <li>30 verified switch-intent buyer leads + 3-angle outreach sheet (CSV)</li>
+          <li>4-rival verified pricing-gap teardown (source-linked and audited)</li>
+          <li>Client-ready PDF battlecard and "Why We Beat Them" landing rewrite</li>
+          <li>15 live switching leads with source links and 3-angle outreach CSV</li>
         </ul>
-        <button type="button" id="modalDfyRequestLink" class="tier-cta-btn tier-cta-dfy" onclick="openRequestPackModal('$400 DFY Pack (48h)')">Request $400 DFY Pack (48h Delivery) →</button>
+        <button type="button" id="modalDfyRequestLink" class="tier-cta-btn tier-cta-dfy" onclick="startTeardownCheckout('paypal')">Request $49 one-time checkout link →</button>
+        <button type="button" class="tier-cta-btn tier-cta-dark" data-whop-checkout onclick="startTeardownCheckout('whop')">Pay with Whop →</button>
       </div>
 
       <div style="background:#F0FDF4;border:1px solid var(--emerald-border);border-radius:11px;padding:12px 14px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
@@ -1421,13 +1422,13 @@
   <dialog id="requestPackModal" class="si-dialog" style="max-width:520px;" closedby="any" aria-labelledby="requestPackModalTitle">
     <div class="dialog-inner">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-        <span class="benefit-tag mono">REQUEST DFY PACK • 48H DELIVERY</span>
+        <span class="benefit-tag mono">REQUEST CHECKOUT DETAILS</span>
         <form method="dialog" style="margin:0;">
           <button type="submit" aria-label="Close request pack dialog" style="background:none;border:none;font-size:18px;cursor:pointer;color:var(--muted);min-inline-size:32px;min-block-size:32px;">✕</button>
         </form>
       </div>
 
-      <h1 id="requestPackModalTitle" class="dialog-title">Request Your Done-For-You Pack</h1>
+      <h1 id="requestPackModalTitle" class="dialog-title">Request Your Teardown Checkout Link</h1>
       <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);" id="requestPackModalSub">
         Tell us where to send your invoice/payment link and 48h delivery kickoff. No email app required.
       </p>
@@ -1437,7 +1438,7 @@
       <form id="requestPackForm" onsubmit="submitRequestPack(event)" novalidate>
         <label for="reqPackSelect" style="font-size:11px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;">Selected Package *</label>
         <select id="reqPackSelect" class="auth-input" style="font-family:inherit;background:var(--surface);color:var(--obsidian);" required>
-          <option value="$400 DFY Pack (48h)">$400 DFY Pack (48h)</option>
+          <option value="Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)">Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)</option>
           <option value="$750/mo Retainer">$750/mo Retainer</option>
         </select>
 
@@ -1583,7 +1584,7 @@ function updateNavLicenseBadge() {
     unlockBtn.style.background = "var(--emerald)";
   } else {
     badge.style.display = "none";
-    unlockBtn.textContent = "Get DFY Pack ($400) →";
+    unlockBtn.textContent = "Get the $49 Teardown →";
     unlockBtn.style.background = "var(--obsidian)";
   }
 }
@@ -1665,9 +1666,7 @@ document.addEventListener("click", function(e) {
   var target = e.target.closest("a, button");
   if (!target) return;
   var id = target.id || "";
-  if (id === "dfyRequestLink" || id === "modalDfyRequestLink") {
-    trackCheckoutClick("DFY Competitor Wedge Pack $400");
-  } else if (id === "retainerRequestLink" || id === "modalRetainerRequestLink") {
+  if (id === "retainerRequestLink" || id === "modalRetainerRequestLink") {
     trackCheckoutClick("Monthly Switch Radar Retainer $750/mo");
   }
 });
@@ -1676,7 +1675,7 @@ function openNavDfyAction() {
   if (unlockedState && unlockedState.unlocked) {
     openUnlockModal("nav");
   } else {
-    openRequestPackModal("$400 DFY Pack (48h)");
+    startTeardownCheckout("paypal");
   }
 }
 
@@ -1711,7 +1710,7 @@ function openRequestPackModal(pkgName) {
 
   var chosenPkg = (pkgName && String(pkgName).indexOf("750") !== -1)
     ? "$750/mo Retainer"
-    : "$400 DFY Pack (48h)";
+    : "Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)";
   if (pkgSel) pkgSel.value = chosenPkg;
 
   var savedEmail = getSavedEmail();
@@ -1737,6 +1736,45 @@ function closeRequestPackModal() {
   var dlg = document.getElementById("requestPackModal");
   if (dlg && dlg.open) dlg.close();
 }
+
+function configureCheckoutButtons() {
+  var buttons = document.querySelectorAll("[data-whop-checkout]");
+  var whopUrl = CHECKOUT_CONFIG && CHECKOUT_CONFIG.whopCheckoutUrl;
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].style.display = whopUrl ? "" : "none";
+  }
+  var paypalUrl = CHECKOUT_CONFIG && CHECKOUT_CONFIG.paypalOnetimeUrl;
+  var paypalButtons = [
+    document.getElementById("dfyRequestLink"),
+    document.getElementById("modalDfyRequestLink")
+  ];
+  for (var j = 0; j < paypalButtons.length; j++) {
+    if (paypalButtons[j]) {
+      paypalButtons[j].textContent = paypalUrl
+        ? "Pay $49 USD one-time with PayPal →"
+        : "Request $49 one-time checkout link →";
+    }
+  }
+}
+
+function startTeardownCheckout(provider) {
+  var isWhop = provider === "whop";
+  var checkoutUrl = CHECKOUT_CONFIG
+    ? (isWhop ? CHECKOUT_CONFIG.whopCheckoutUrl : CHECKOUT_CONFIG.paypalOnetimeUrl)
+    : "";
+  if (checkoutUrl) {
+    trackCheckoutClick("Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)", {
+      payment_provider: isWhop ? "Whop" : "PayPal"
+    });
+    window.location.assign(checkoutUrl);
+    return;
+  }
+  if (!isWhop) {
+    openRequestPackModal("Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)");
+  }
+}
+
+configureCheckoutButtons();
 
 async function submitRequestPack(ev) {
   if (ev && ev.preventDefault) ev.preventDefault();
@@ -1821,11 +1859,11 @@ function openUnlockModal(reason) {
   if (reason === "battlecard") {
     document.getElementById("unlockModalTitle").textContent = "Get Your Client-Ready 1-Page Printable PDF Battlecard";
   } else if (reason === "leads") {
-    document.getElementById("unlockModalTitle").textContent = "Get 30 Verified Switch-Intent Leads + 3-Angle Outreach CSV";
+    document.getElementById("unlockModalTitle").textContent = "Get 15 Live Switching Leads";
   } else if (reason === "comparison_copy") {
     document.getElementById("unlockModalTitle").textContent = "Get Your 'Why We Beat Them' Landing Comparison Rewrite";
   } else {
-    document.getElementById("unlockModalTitle").textContent = "Get Your Full 4-Rival Teardown & 30 Verified Switch Leads";
+    document.getElementById("unlockModalTitle").textContent = "Verified Competitor Teardown + 15 Live Switching Leads";
   }
   if (!dlg.open) dlg.showModal();
 }
@@ -2464,9 +2502,9 @@ function renderDashboard(d) {
       '<div class="unlock-cta-bar">' +
         '<div>' +
           '<strong style="font-size:15px;color:var(--obsidian);">🔒 Competitors #2–#' + comps.length + ' Are Locked (' + lockedComps.map(function(x){ return escapeHtml(x.competitor_name); }).join(", ") + ')</strong>' +
-          '<div style="font-size:13px;color:var(--text-secondary);">Book the $400 Done-For-You Pack (48h) or enter your client access key for verified pricing links, exploitable gaps, 30 Switch-Intent Leads &amp; PDF Battlecard.</div>' +
+          '<div style="font-size:13px;color:var(--text-secondary);">Get the Verified Competitor Teardown + 15 Live Switching Leads for $49 USD one-time, with no subscription, or enter your client access key.</div>' +
         '</div>' +
-        '<button type="button" class="cmd-btn" onclick="openUnlockModal(\'competitors\')">Get Full 4-Rival Pack ($400) →</button>' +
+        '<button type="button" class="cmd-btn" onclick="openUnlockModal(\'competitors\')">Get the $49 Teardown →</button>' +
       '</div>';
   }
 
@@ -2480,8 +2518,8 @@ function renderDashboard(d) {
   var lockedSwitchSection = "";
   if (!unlocked) {
     var previewStubs = lockedSwitch.length > 0 ? lockedSwitch.slice(0, 4) : [
-      { locked: true, intent_type: "Alternative Search", source_platform: "Reddit / HN", competitor_targeted: (comps[1] && comps[1].competitor_name) || "Competitor #2", provenance_status: "observed", thread_title: "Locked buyer thread seeking alternative", pain_snippet: "Book the Done-For-You Pack ($400) or enter your client access key to unlock all live switch-intent leads.", outreach_reply: "Tailored non-spammy reply unlocked on activation." },
-      { locked: true, intent_type: "Pricing Pain", source_platform: "Hacker News", competitor_targeted: (comps[2] && comps[2].competitor_name) || "Competitor #3", provenance_status: "observed", thread_title: "Locked buyer thread discussing pricing friction", pain_snippet: "Book the Done-For-You Pack ($400) or enter your client access key to inspect exact buyer quotes and source links.", outreach_reply: "Tailored non-spammy reply unlocked on activation." }
+      { locked: true, intent_type: "Alternative Search", source_platform: "Reddit / HN", competitor_targeted: (comps[1] && comps[1].competitor_name) || "Competitor #2", provenance_status: "observed", thread_title: "Locked buyer thread seeking alternative", pain_snippet: "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to unlock all live switch-intent leads.", outreach_reply: "Tailored non-spammy reply unlocked on activation." },
+      { locked: true, intent_type: "Pricing Pain", source_platform: "Hacker News", competitor_targeted: (comps[2] && comps[2].competitor_name) || "Competitor #3", provenance_status: "observed", thread_title: "Locked buyer thread discussing pricing friction", pain_snippet: "Get the Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time) or enter your client access key to inspect exact buyer quotes and source links.", outreach_reply: "Tailored non-spammy reply unlocked on activation." }
     ];
     lockedSwitchSection =
       '<div class="teaser-blur" aria-hidden="true">' +
@@ -2635,7 +2673,7 @@ function renderDashboard(d) {
        '<div class="unlock-cta-bar">' +
          '<div><strong style="font-size:15px;color:var(--obsidian);">🔒 "Why We Beat Them" Comparison Landing &amp; Pitch Copy Locked</strong>' +
          '<div style="font-size:13px;color:var(--text-secondary);">Unlock your hero comparison headline, 3 observed-gap advantages, top 3 buyer objection handlers &amp; 1-click Copy block.</div></div>' +
-         '<button type="button" class="cmd-btn" onclick="openUnlockModal(\'comparison_copy\')">Get Full Comparison Rewrite ($400) →</button>' +
+         '<button type="button" class="cmd-btn" onclick="openUnlockModal(\'comparison_copy\')">Get the $49 Teardown →</button>' +
        '</div>')
     : comparisonCopyInner;
 

@@ -42,7 +42,7 @@ class TestDollarClaimRegexWordBoundaries(unittest.TestCase):
         self.assertEqual(strip_unverified_dollar_claims("$15k/yr"), "transparent pricing")
         self.assertEqual(strip_unverified_dollar_claims("$2M"), "transparent pricing")
         self.assertEqual(strip_unverified_dollar_claims("$1.5B"), "transparent pricing")
-        self.assertEqual(strip_unverified_dollar_claims("starting at $49/mo"), "with transparent pricing")
+        self.assertEqual(strip_unverified_dollar_claims("starting at $39/mo"), "with transparent pricing")
         self.assertEqual(strip_unverified_dollar_claims("$19 per seat/month"), "transparent pricing")
 
     def test_allowed_amounts_preserved(self):
@@ -68,6 +68,24 @@ class TestFieldServiceQueries(unittest.TestCase):
         self.assertIn('"technician commission" software', query_strings)
         self.assertIn('"ServiceTitan" pricing', query_strings)
         self.assertIn('"Housecall Pro" pricing', query_strings)
+
+
+class TestCheckoutConfiguration(unittest.TestCase):
+    def test_paypal_remains_primary_and_whop_is_optional_secondary(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "PAYPAL_ONETIME_URL": "https://paypal.example/checkout",
+                "CHECKOUT_ONETIME_URL": "https://legacy.example/checkout",
+                "WHOP_CHECKOUT_URL": "https://whop.example/checkout",
+            },
+            clear=False,
+        ):
+            self.assertEqual(app.get_checkout_onetime_url(), "https://paypal.example/checkout")
+            self.assertEqual(app.get_checkout_whop_url(), "https://whop.example/checkout")
+
+        with mock.patch.dict(os.environ, {"WHOP_CHECKOUT_URL": "javascript:alert(1)"}, clear=False):
+            self.assertEqual(app.get_checkout_whop_url(), "")
 
 
 class TestAppEndpointsAndDomainGuard(unittest.TestCase):
@@ -104,7 +122,7 @@ class TestAppEndpointsAndDomainGuard(unittest.TestCase):
             {
                 "email": "founder@sharewillow.com",
                 "domain": "https://sharewillow.com/pricing",
-                "package": "$400 DFY Pack (48h)",
+                "package": "Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)",
                 "notes": "Focus on ServiceTitan and Housecall Pro",
             }
         ).encode("utf-8")
@@ -119,7 +137,7 @@ class TestAppEndpointsAndDomainGuard(unittest.TestCase):
             body = json.loads(resp.read().decode("utf-8"))
 
         self.assertTrue(body["ok"])
-        self.assertEqual(body["package"], "$400 DFY Pack (48h)")
+        self.assertEqual(body["package"], "Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)")
         self.assertEqual(body["domain"], "sharewillow.com")
         self.assertEqual(body["email"], "founder@sharewillow.com")
         self.assertEqual(body["status"], "new")
@@ -135,7 +153,7 @@ class TestAppEndpointsAndDomainGuard(unittest.TestCase):
         ).fetchone()
         conn.close()
         self.assertIsNotNone(row)
-        self.assertEqual(row[2], "$400 DFY Pack (48h)")
+        self.assertEqual(row[2], "Verified Competitor Teardown + 15 Live Switching Leads ($49 USD one-time)")
         self.assertEqual(row[3], "sharewillow.com")
         self.assertEqual(row[4], "founder@sharewillow.com")
         self.assertEqual(row[5], "Focus on ServiceTitan and Housecall Pro")
@@ -203,6 +221,14 @@ class TestAppEndpointsAndDomainGuard(unittest.TestCase):
         self.assertNotIn("{{DFY_MAILTO_HREF}}", page)
         self.assertNotIn("{{RETAINER_MAILTO_HREF}}", page)
         self.assertNotIn('href="mailto:', page)
+        with (
+            mock.patch.object(app, "get_checkout_onetime_url", return_value="https://paypal.example/checkout"),
+            mock.patch.object(app, "get_checkout_whop_url", return_value="https://whop.example/checkout"),
+            urllib.request.urlopen(self._url("/"), timeout=5) as checkout_resp,
+        ):
+            checkout_page = checkout_resp.read().decode("utf-8")
+        self.assertIn('"paypalOnetimeUrl": "https://paypal.example/checkout"', checkout_page)
+        self.assertIn('"whopCheckoutUrl": "https://whop.example/checkout"', checkout_page)
 
 
 class TestCallLLMHardening(unittest.TestCase):
@@ -406,6 +432,184 @@ class TestAutoMarketFixes(unittest.TestCase):
         self.assertNotIn("$", body)
         self.assertIn("free 1-page sample battlecard", body.lower())
         self.assertIn("vs. developer-first triage", body)
+
+    def test_load_challenger_targets_csv_and_vertical_competitors(self):
+        challenger_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "challenger_targets.csv")
+        rows = auto_market.load_targets_file(challenger_path)
+        self.assertEqual(len(rows), 15)
+        self.assertEqual(rows[0]["domain"], "signoz.io")
+        self.assertEqual(rows[0]["competitors"], ["Datadog", "New Relic", "Splunk", "Dynatrace"])
+        self.assertEqual(rows[0]["vertical"], "Observability")
+        self.assertEqual(rows[-1]["domain"], "documenso.com")
+
+    def test_extract_verified_competitor_finding_gate(self):
+        unverified_payload = {
+            "startup_name": "SigNoz",
+            "competitor_matrix": [
+                {
+                    "locked": False,
+                    "competitor_name": "Datadog",
+                    "competitor_domain": "datadoghq.com",
+                    "verification_status": "unverified",
+                    "pricing_model_and_cost": "[Unverified] Public pricing not observed",
+                    "exploitable_product_gap": "Complex billing",
+                }
+            ],
+        }
+        self.assertIsNone(auto_market.extract_verified_competitor_finding(unverified_payload, ["Datadog"]))
+
+        observed_payload = {
+            "startup_name": "SigNoz",
+            "competitor_matrix": [
+                {
+                    "locked": False,
+                    "competitor_name": "Datadog",
+                    "competitor_domain": "datadoghq.com",
+                    "verification_status": "observed",
+                    "pricing_model_and_cost": "Infrastructure Pro starts at $15/host/month",
+                    "pricing_source": "https://www.datadoghq.com/pricing/",
+                    "exploitable_product_gap": "Per-host $15/mo plus $999/mo hidden add-ons.",
+                    "sales_displacement_wedge": "Avoid $15/host surcharges with OpenTelemetry-native pricing.",
+                }
+            ],
+        }
+        finding = auto_market.extract_verified_competitor_finding(observed_payload, ["Datadog", "New Relic"])
+        self.assertIsNotNone(finding)
+        self.assertEqual(finding["competitor_name"], "Datadog")
+        self.assertIn("15", finding["allowed_amounts"])
+        self.assertNotIn("$999/mo", finding["exploitable_product_gap"])
+
+    def test_watchdog_outreach_email_and_groq_fallback(self):
+        finding = {
+            "competitor_name": "Datadog",
+            "competitor_domain": "datadoghq.com",
+            "verification_status": "observed",
+            "is_observed_dollars": True,
+            "pricing_model_and_cost": "Pro starts at $15/host/month",
+            "pricing_source": "https://www.datadoghq.com/pricing/",
+            "exploitable_product_gap": "Custom metrics and host surcharges escalate at renewal",
+            "sales_displacement_wedge": "Replace unpredictable Datadog invoices with OpenTelemetry ingest",
+            "allowed_amounts": {"15"},
+        }
+        leads = [
+            {
+                "id": "sl_1",
+                "competitor_targeted": "Datadog",
+                "source_platform": "Reddit (r/devops)",
+                "published_date": "2026-11-20",
+                "thread_title": "Migrating off Datadog after renewal spike",
+                "pain_snippet": "Our Datadog custom metrics bill tripled this quarter so we are evaluating SigNoz.",
+                "source_url": "https://www.reddit.com/r/devops/comments/abc123/",
+                "provenance_status": "observed",
+            }
+        ]
+        data = {"startup_name": "SigNoz", "competitor_matrix": [{"competitor_name": "Datadog"}]}
+
+        # Deterministic template check
+        subj, body = auto_market.build_watchdog_outreach_email(
+            "signoz.io",
+            data,
+            finding,
+            leads,
+            listed_competitors=["Datadog", "New Relic", "Splunk"],
+            use_llm=False,
+        )
+        self.assertIn("SigNoz", subj)
+        self.assertIn("Datadog", body)
+        self.assertIn("$15/host/month", body)
+        self.assertIn("https://www.reddit.com/r/devops/comments/abc123/", body)
+        self.assertIn("$49", body)
+        self.assertIn("Verified Competitor Teardown + 15 Live Switching Leads", body)
+        self.assertIn("$49 USD one-time", body)
+        self.assertIn("no subscription", body)
+        self.assertNotIn("Watchdog", body)
+        self.assertIn('Reply "SEND"', body)
+        self.assertNotIn("[", body)
+        self.assertNotIn("]", body)
+
+        # Hallucinated Groq output must be rejected and fall back cleanly
+        bad_groq = mock.MagicMock()
+        bad_groq.__enter__.return_value.read.return_value = json.dumps(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "subject": "SigNoz vs Datadog",
+                                    "body": "Hi SigNoz, Datadog costs $999/mo. Thread: https://www.reddit.com/r/devops/comments/abc123/ Watchdog $49 Reply SEND",
+                                }
+                            )
+                        }
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        with (
+            mock.patch.dict(os.environ, {"GROQ_API_KEY": "gsk_test"}, clear=False),
+            mock.patch.object(auto_market, "fetch_active_groq_models", return_value=["llama-3.3-70b-versatile"]),
+            mock.patch.object(auto_market.urllib.request, "urlopen", return_value=bad_groq),
+        ):
+            subj2, body2 = auto_market.build_watchdog_outreach_email(
+                "signoz.io",
+                data,
+                finding,
+                leads,
+                listed_competitors=["Datadog", "New Relic", "Splunk"],
+                use_llm=True,
+            )
+        self.assertNotIn("$999", body2)
+        self.assertIn("$15/host/month", body2)
+
+    def test_tracker_status_drafted_skipped_sent_dedup(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "tracker.db")
+            with mock.patch.object(auto_market, "DB_TRACKER", db_path):
+                auto_market.init_tracker()
+                auto_market.log_outreach_status("signoz.io", "hello@signoz.io", "subj", status="drafted", vertical="Observability")
+                # Drafted does not block live sending
+                self.assertFalse(auto_market.is_domain_contacted("signoz.io"))
+                self.assertFalse(auto_market.is_email_contacted("hello@signoz.io"))
+
+                auto_market.mark_sent("signoz.io", "hello@signoz.io", "subj", vertical="Observability")
+                self.assertTrue(auto_market.is_domain_contacted("signoz.io"))
+                self.assertTrue(auto_market.is_email_contacted("hello@signoz.io"))
+
+                # Drafted/skipped must not overwrite a sent row
+                auto_market.log_outreach_status("signoz.io", "", "", status="skipped")
+                self.assertTrue(auto_market.is_domain_contacted("signoz.io"))
+
+    def test_live_pricing_fallback_and_non_smtp_error_guard(self):
+        # AnalyzeAPIError mentioning "Rate limit" must NEVER trigger is_fatal_smtp_error
+        api_err = auto_market.AnalyzeAPIError("HTTP 500: Rate limit reached for model", status_code=500)
+        self.assertFalse(auto_market.is_fatal_smtp_error(api_err))
+
+        data = {
+            "startup_name": "SigNoz",
+            "pricing_and_packaging_strategy": {
+                "current_or_inferred_model": "Teams tier: $39/month minimum",
+                "pricing_verification_status": "observed",
+                "recommended_pricing_wedge": "Transparent $49 entry tier",
+            },
+            "competitor_matrix": [
+                {
+                    "competitor_name": "Datadog",
+                    "competitor_domain": "datadoghq.com",
+                    "verification_status": "unverified",
+                    "pricing_model_and_cost": "[Unverified] Pricing not publicly listed",
+                    "exploitable_product_gap": "Complex per-host billing",
+                    "sales_displacement_wedge": "Replace unpredictable bills with transparent $39/mo entry.",
+                }
+            ],
+        }
+        fake_dd_page = "Datadog Pro\nMonthly rates per active user are $20 with annual billing, $24 month-to-month, or $29 on-demand.\n"
+        with mock.patch.object(auto_market, "fetch_live_pricing_text", return_value=(fake_dd_page, True)):
+            finding = auto_market.verify_listed_competitor_pricing_live(["Datadog", "New Relic"], data)
+        self.assertIsNotNone(finding)
+        self.assertEqual(finding["competitor_name"], "Datadog")
+        self.assertEqual(finding["verification_status"], "observed")
+        self.assertIn("20", finding["allowed_amounts"])
+        self.assertIn("$20", finding["pricing_model_and_cost"])
 
 
 class TestJinaFallbackAndDirectHtmlExtraction(unittest.TestCase):

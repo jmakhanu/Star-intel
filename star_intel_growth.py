@@ -1505,7 +1505,7 @@ Return ONLY a valid JSON object with this exact structure:
     {{
       "competitor_name": "Real Competitor Name",
       "competitor_domain": "competitor.com",
-      "pricing_model_and_cost": "Exact or estimated pricing tiers (e.g. $49/mo or $25k/yr)",
+      "pricing_model_and_cost": "Exact or estimated pricing tiers (e.g. $39/mo or $25k/yr)",
       "core_product_strength": "What they do well",
       "exploitable_product_gap": "Specific feature, latency, or pricing weakness where {startup} wins",
       "sales_displacement_wedge": "1-sentence pitch for {startup} to steal their customers"
